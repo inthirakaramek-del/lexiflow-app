@@ -5,6 +5,9 @@ import { VOCAB } from "./vocab";
 import { Word, UserProgress, ReviewWord, GeneralNote } from "./types";
 import { CardData, generateFallbackCard } from "./utils/fallbackGenerator";
 import CardNoteEditor, { hasCardNoteContent, getNotePlainText } from "./components/CardNoteEditor";
+import WordChipBuilder from "./components/WordChipBuilder";
+import ListeningQuizGame from "./components/ListeningQuizGame";
+import { diffWordLists, isRealGeneratedCard, WordDiffResult } from "./utils/quizDiff";
 
 // 10 Natural AI Neural Voices (100% Free via Edge Neural TTS)
 export const AVAILABLE_VOICES = [
@@ -1149,7 +1152,7 @@ export default function Home() {
   // ----------------------------------------------------
   // QUIZ STATE & LOGIC
   // ----------------------------------------------------
-  const [quizMode, setQuizMode] = useState<"pos" | "spelling" | "missing" | "story">("pos");
+  const [quizMode, setQuizMode] = useState<"pos" | "spelling" | "missing" | "story" | "listening">("pos");
   const [quizStarted, setQuizStarted] = useState(false);
   const [quizScore, setQuizScore] = useState(0);
   const [quizTotalQuestions, setQuizTotalQuestions] = useState(0);
@@ -1160,124 +1163,113 @@ export default function Home() {
   const [quizFeedback, setQuizFeedback] = useState<"none" | "correct" | "incorrect">("none");
   const [missingLettersHint, setMissingLettersHint] = useState("");
 
-  // Story Builder Puzzle State (0 Tokens - Client Side)
+  // Story Builder Puzzle State (0 Tokens - Client Side, strictly real generated cards only)
   const [storyTargetTokens, setStoryTargetTokens] = useState<string[]>([]);
   const [storyThaiTranslation, setStoryThaiTranslation] = useState<string>("");
   const [storyArticleTitle, setStoryArticleTitle] = useState<string>("");
   const [storyWordChips, setStoryWordChips] = useState<{ id: string; word: string }[]>([]);
   const [selectedStoryChips, setSelectedStoryChips] = useState<{ id: string; word: string }[]>([]);
   const [storyFeedback, setStoryFeedback] = useState<"none" | "correct" | "incorrect">("none");
-  const [draggedChipIndex, setDraggedChipIndex] = useState<number | null>(null);
-  const [dragOverChipIndex, setDragOverChipIndex] = useState<number | null>(null);
+  const [storyDiffResult, setStoryDiffResult] = useState<WordDiffResult | null>(null);
+  const [showStoryAnswer, setShowStoryAnswer] = useState(false);
+  const [storyCurrentWordId, setStoryCurrentWordId] = useState<string | null>(null);
+  const [storyHasScored, setStoryHasScored] = useState(false);
 
-  const startNewStoryPuzzle = () => {
-    setStoryFeedback("none");
-    setSelectedStoryChips([]);
-    setDraggedChipIndex(null);
-    setDragOverChipIndex(null);
-
-    // Pick from cached cards with sentences
-    const validCardKeys = Object.keys(cardCache).filter(
-      (k) => cardCache[k] && Array.isArray(cardCache[k].sentences) && cardCache[k].sentences.length > 0
-    );
-
-    let cardToPlay: CardData;
-    let wordTitle = "arrive";
-
-    if (validCardKeys.length > 0) {
-      const randomKey = validCardKeys[Math.floor(Math.random() * validCardKeys.length)];
-      cardToPlay = cardCache[randomKey];
-      const matchWord = VOCAB.find((w) => w.id === randomKey);
-      if (matchWord) wordTitle = matchWord.word;
-    } else {
-      const sampleWord = VOCAB[0] || { id: "w-sample", word: "arrive", pos: "v.", meaning: "มาถึง" };
-      cardToPlay = generateFallbackCard(sampleWord);
-      wordTitle = sampleWord.word;
+  const generatedStoryPools = useMemo(() => {
+    const masteredSet = new Set(progress.masteredIds);
+    const masteredIdsList: string[] = [];
+    const unmasteredIdsList: string[] = [];
+    for (const key of Object.keys(cardCache)) {
+      if (!isRealGeneratedCard(cardCache[key])) continue;
+      if (masteredSet.has(key)) {
+        masteredIdsList.push(key);
+      } else {
+        unmasteredIdsList.push(key);
+      }
     }
+    return { masteredIdsList, unmasteredIdsList };
+  }, [cardCache, progress.masteredIds]);
+
+  const startNewStoryPuzzle = (overridePool?: "unmastered" | "mastered") => {
+    const poolToUse = overridePool || quizPoolType;
+    setStoryFeedback("none");
+    setStoryDiffResult(null);
+    setShowStoryAnswer(false);
+    setSelectedStoryChips([]);
+    setStoryHasScored(false);
+
+    // Strictly real AI-generated cards ONLY (never fallback cards!)
+    const validCardKeys =
+      poolToUse === "mastered"
+        ? generatedStoryPools.masteredIdsList
+        : generatedStoryPools.unmasteredIdsList;
+
+    if (validCardKeys.length === 0) {
+      setStoryCurrentWordId(null);
+      setStoryArticleTitle("");
+      setStoryThaiTranslation("");
+      setStoryTargetTokens([]);
+      setStoryWordChips([]);
+      return;
+    }
+
+    const candidates =
+      validCardKeys.length > 1
+        ? validCardKeys.filter((id) => id !== storyCurrentWordId)
+        : validCardKeys;
+    const randomKey = candidates[Math.floor(Math.random() * candidates.length)];
+    const cardToPlay = cardCache[randomKey];
+    const matchWord = VOCAB.find((w) => w.id === randomKey);
+    const wordTitle = matchWord ? matchWord.word : "Story";
 
     const fullEnglish = cardToPlay.sentences.map((s) => s.sentence.trim()).join(" ");
     const tokens = fullEnglish.split(/\s+/).filter(Boolean);
     const fullThai = cardToPlay.fullArticleThai || cardToPlay.sentences.map((s) => s.translation).join(" ");
 
+    setStoryCurrentWordId(randomKey);
     setStoryArticleTitle(cardToPlay.articleTitle || `Story with "${wordTitle}"`);
     setStoryThaiTranslation(fullThai);
     setStoryTargetTokens(tokens);
 
     // Create scrambled chips with unique ids
-    const chips = tokens.map((w, idx) => ({
-      id: `chip-${idx}-${Math.random().toString(36).substring(2, 7)}`,
-      word: w,
-    })).sort(() => 0.5 - Math.random());
+    const chips = tokens
+      .map((w, idx) => ({
+        id: `chip-${idx}-${Math.random().toString(36).substring(2, 7)}`,
+        word: w,
+      }))
+      .sort(() => 0.5 - Math.random());
 
     setStoryWordChips(chips);
   };
 
-  const handlePickStoryChip = (chip: { id: string; word: string }) => {
-    setStoryWordChips((prev) => prev.filter((c) => c.id !== chip.id));
-    setSelectedStoryChips((prev) => [...prev, chip]);
-    setStoryFeedback("none");
-  };
-
-  const handleRemoveStoryChip = (chip: { id: string; word: string }) => {
-    setSelectedStoryChips((prev) => prev.filter((c) => c.id !== chip.id));
-    setStoryWordChips((prev) => [...prev, chip]);
-    setStoryFeedback("none");
-  };
-
-  const handleResetStoryChips = () => {
-    setStoryWordChips((prev) => [...prev, ...selectedStoryChips].sort(() => 0.5 - Math.random()));
-    setSelectedStoryChips([]);
-    setStoryFeedback("none");
-  };
-
-  const handleDragStartChip = (index: number) => {
-    setDraggedChipIndex(index);
-  };
-
-  const handleDragOverChip = (e: React.DragEvent, index: number) => {
-    e.preventDefault();
-    setDragOverChipIndex(index);
-  };
-
-  const handleDropChip = (index: number) => {
-    if (draggedChipIndex === null || draggedChipIndex === index) return;
-    const updated = [...selectedStoryChips];
-    const [moved] = updated.splice(draggedChipIndex, 1);
-    updated.splice(index, 0, moved);
-    setSelectedStoryChips(updated);
-    setDraggedChipIndex(null);
-    setDragOverChipIndex(null);
-    setStoryFeedback("none");
-  };
-
   const handleCheckStoryAnswer = () => {
-    if (selectedStoryChips.length === 0) return;
+    if (selectedStoryChips.length === 0 || storyTargetTokens.length === 0) return;
     const userWords = selectedStoryChips.map((c) => c.word.trim());
-    const targetWords = storyTargetTokens.map((w) => w.trim());
-    const cleanUser = userWords.join(" ").toLowerCase().replace(/\s+/g, " ").trim();
-    const cleanTarget = targetWords.join(" ").toLowerCase().replace(/\s+/g, " ").trim();
-    const isCorrect =
-      cleanUser === cleanTarget ||
-      cleanUser.replace(/[.,/#!$%^&*;:{}=\-_'~`()]/g, "") ===
-        cleanTarget.replace(/[.,/#!$%^&*;:{}=\-_'~`()]/g, "");
+    const diff = diffWordLists(userWords, storyTargetTokens);
+    setStoryDiffResult(diff);
 
-    if (isCorrect) {
+    if (diff.isPerfect) {
       setStoryFeedback("correct");
-      setQuizScore((prev) => prev + 1);
-      setQuizTotalQuestions((prev) => prev + 1);
+      if (!storyHasScored) {
+        setStoryHasScored(true);
+        setQuizScore((prev) => prev + 1);
+        setQuizTotalQuestions((prev) => prev + 1);
+      }
       speakWord(storyTargetTokens.join(" "));
     } else {
       setStoryFeedback("incorrect");
     }
   };
 
-  const startQuiz = (mode: "pos" | "spelling" | "missing" | "story") => {
+  const startQuiz = (mode: "pos" | "spelling" | "missing" | "story" | "listening") => {
     setQuizMode(mode);
     setQuizScore(0);
     setQuizTotalQuestions(0);
     setQuizStarted(true);
     if (mode === "story") {
       setTimeout(() => startNewStoryPuzzle(), 50);
+    } else if (mode === "listening") {
+      // ListeningQuizGame manages its own article picking from cardCache
     } else {
       setTimeout(() => startNewQuizQuestion(), 50);
     }
@@ -2552,7 +2544,7 @@ export default function Home() {
                     </div>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                     <div className="bg-white/90 border border-[#E5E0DC] rounded-3xl p-5 flex flex-col justify-between gap-5 shadow-sm hover:border-[#E5DDD8] transition">
                       <div className="flex flex-col gap-2.5">
                         <div className="w-11 h-11 rounded-2xl bg-sky-50 text-sky-600 border border-sky-100 flex items-center justify-center">
@@ -2565,7 +2557,7 @@ export default function Home() {
                           ทายหน้าที่ของคำศัพท์ (Noun, Verb, Adjective, หรืออื่นๆ)
                         </p>
                       </div>
-                      <button onClick={() => startQuiz("pos")} className="w-full bg-[#A28C89] hover:bg-[#B8A3A0] text-white font-extrabold text-xs py-2.5 rounded-xl transition shadow-md">
+                      <button onClick={() => startQuiz("pos")} className="w-full bg-[#A28C89] hover:bg-[#B8A3A0] text-white font-extrabold text-xs py-2.5 rounded-xl transition shadow-md cursor-pointer">
                         Start Mode
                       </button>
                     </div>
@@ -2582,7 +2574,7 @@ export default function Home() {
                           สลับตัวอักษรที่ปนกันให้สะกดคำศัพท์ได้ถูกต้อง
                         </p>
                       </div>
-                      <button onClick={() => startQuiz("spelling")} className="w-full bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-xs py-2.5 rounded-xl transition shadow-md">
+                      <button onClick={() => startQuiz("spelling")} className="w-full bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-xs py-2.5 rounded-xl transition shadow-md cursor-pointer">
                         Start Mode
                       </button>
                     </div>
@@ -2599,12 +2591,12 @@ export default function Home() {
                           เติมตัวอักษรในช่องว่าง (เช่น a_a_d_n) ให้สมบูรณ์
                         </p>
                       </div>
-                      <button onClick={() => startQuiz("missing")} className="w-full bg-[#A28C89] hover:bg-[#8D7774] text-white font-extrabold text-xs py-2.5 rounded-xl transition shadow-md">
+                      <button onClick={() => startQuiz("missing")} className="w-full bg-[#A28C89] hover:bg-[#8D7774] text-white font-extrabold text-xs py-2.5 rounded-xl transition shadow-md cursor-pointer">
                         Start Mode
                       </button>
                     </div>
 
-                    {/* NEW 4th MODE: Story Builder Puzzle */}
+                    {/* 4th MODE: Story Builder Puzzle */}
                     <div className="bg-white/90 border-2 border-indigo-200/80 rounded-3xl p-5 flex flex-col justify-between gap-5 shadow-sm hover:border-indigo-400 hover:shadow-indigo-100/50 transition">
                       <div className="flex flex-col gap-2.5">
                         <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center">
@@ -2612,15 +2604,36 @@ export default function Home() {
                             <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
                           </svg>
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <h3 className="text-base font-bold text-slate-800">Story Puzzle</h3>
-                          <span className="text-[9px] font-black uppercase tracking-wider bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full">New</span>
+                          <span className="text-[9px] font-black uppercase tracking-wider bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full">
+                            {quizPoolType === "mastered" ? generatedStoryPools.masteredIdsList.length : generatedStoryPools.unmasteredIdsList.length} บทความ
+                          </span>
                         </div>
                         <p className="text-xs text-slate-500 leading-relaxed font-medium">
-                          อ่านคำแปลภาษาไทยทั้งเรื่อง แล้วเลือกคำอังกฤษมาเรียงต่อกันเป็นบทความ ลากสลับตำแหน่งได้อิสระ!
+                          อ่านคำแปลไทยจากบทความที่เคยเจน แล้วเรียงคำอังกฤษ เลื่อนซ้ายขวา-แทรกคำได้ + มีเฉลยจุดผิดชัดเจน!
                         </p>
                       </div>
-                      <button onClick={() => startQuiz("story")} className="w-full bg-gradient-to-r from-indigo-500 to-sky-500 hover:from-indigo-600 hover:to-sky-600 text-white font-extrabold text-xs py-2.5 rounded-xl transition shadow-md">
+                      <button onClick={() => startQuiz("story")} className="w-full bg-gradient-to-r from-indigo-500 to-sky-500 hover:from-indigo-600 hover:to-sky-600 text-white font-extrabold text-xs py-2.5 rounded-xl transition shadow-md cursor-pointer">
+                        Start Mode
+                      </button>
+                    </div>
+
+                    {/* NEW 5th MODE: Listening Dictation */}
+                    <div className="bg-white/90 border-2 border-teal-200/90 rounded-3xl p-5 flex flex-col justify-between gap-5 shadow-sm hover:border-teal-400 hover:shadow-teal-100/50 transition">
+                      <div className="flex flex-col gap-2.5">
+                        <div className="w-11 h-11 rounded-2xl bg-teal-50 text-teal-600 border border-teal-100 flex items-center justify-center text-xl">
+                          🎧
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h3 className="text-base font-bold text-slate-800">Listening Dictation</h3>
+                          <span className="text-[9px] font-black uppercase tracking-wider bg-teal-100 text-teal-700 px-2 py-0.5 rounded-full">New</span>
+                        </div>
+                        <p className="text-xs text-slate-500 leading-relaxed font-medium">
+                          ฟังเสียงบทความที่เคยเจน เลือกได้ว่าจะพิมพ์เองทั้งหมดหรือเลือกใส่เป็นคำ พร้อมเฉลยคำต่อคำเวลาผิด!
+                        </p>
+                      </div>
+                      <button onClick={() => startQuiz("listening")} className="w-full bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-600 hover:to-emerald-600 text-white font-extrabold text-xs py-2.5 rounded-xl transition shadow-md cursor-pointer">
                         Start Mode
                       </button>
                     </div>
@@ -2628,10 +2641,10 @@ export default function Home() {
                 )}
               </div>
             ) : (
-              (quizMode === "story" || currentQuizWord) && (
-                <div className={`w-full flex flex-col gap-6 ${quizMode === "story" ? "max-w-3xl" : "max-w-xl"}`}>
+              (quizMode === "story" || quizMode === "listening" || currentQuizWord) && (
+                <div className={`w-full flex flex-col gap-6 ${quizMode === "story" || quizMode === "listening" ? "max-w-3xl" : "max-w-xl"}`}>
                   <div className="flex justify-between items-center bg-white/90 border border-[#E5E0DC] px-6 py-3.5 rounded-2xl text-xs font-bold shadow-sm">
-                    <button onClick={() => setQuizStarted(false)} className="text-slate-500 hover:text-slate-800 transition flex items-center gap-1.5">
+                    <button onClick={() => setQuizStarted(false)} className="text-slate-500 hover:text-slate-800 transition flex items-center gap-1.5 cursor-pointer">
                       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
                         <path strokeLinecap="round" strokeLinejoin="round" d="M10 19l-7-7 7-7m8 14l-7-7 7-7" />
                       </svg>
@@ -2644,6 +2657,8 @@ export default function Home() {
                         ? "Spelling Scramble"
                         : quizMode === "missing"
                         ? "Missing Letters"
+                        : quizMode === "listening"
+                        ? "Listening Dictation"
                         : "Story Builder Puzzle"}
                     </span>
                     <span className="text-slate-600">
@@ -2651,173 +2666,264 @@ export default function Home() {
                     </span>
                   </div>
 
-                  {quizMode === "story" ? (
+                  {quizMode === "listening" ? (
+                    <ListeningQuizGame
+                      vocab={VOCAB}
+                      cardCache={cardCache}
+                      masteredIds={progress.masteredIds}
+                      poolType={quizPoolType}
+                      onChangePoolType={(pool) => setQuizPoolType(pool)}
+                      speakWord={speakWord}
+                      ttsSpeakingText={ttsSpeakingText}
+                      onScoreResult={(isCorrect) => {
+                        if (isCorrect) setQuizScore((prev) => prev + 1);
+                        setQuizTotalQuestions((prev) => prev + 1);
+                      }}
+                      onGoToFlashcards={() => {
+                        setQuizStarted(false);
+                        setActiveTab("flashcards");
+                      }}
+                    />
+                  ) : quizMode === "story" ? (
                     <div className="w-full flex flex-col gap-4">
-                      {/* Story Thai Translation Box (The Target Prompt) */}
+                      {/* Pool Switcher + Story Thai Translation Box */}
                       <div className="bg-white border border-[#E5E0DC] rounded-3xl p-5 sm:p-6 shadow-sm flex flex-col gap-3">
-                        <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                          <span className="text-xs font-bold text-sky-700 bg-sky-50 border border-sky-100 px-3 py-1 rounded-full flex items-center gap-1.5">
-                            <span>📜</span>
-                            <span>{storyArticleTitle || "โจทย์บทความภาษาไทย"}</span>
-                          </span>
-                          <span className="text-[11px] font-bold text-slate-500 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">
-                            คำที่เลือกแล้ว: <strong className="text-sky-700">{selectedStoryChips.length}</strong> / {storyTargetTokens.length} คำ
-                          </span>
-                        </div>
-
-                        <div>
-                          <p className="text-xs font-bold text-slate-500 mb-1.5">
-                            อ่านคำแปลภาษาไทยด้านล่าง แล้วเลือกคำศัพท์ภาษาอังกฤษมาต่อเรียงเป็นบทความที่ถูกต้อง:
-                          </p>
-                          <p className="text-sm sm:text-base font-semibold text-slate-800 leading-relaxed bg-[#f8faff] p-4 rounded-2xl border border-sky-100">
-                            {storyThaiTranslation}
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Story Builder Playground (Assembled Chips) */}
-                      <div className="bg-white border-2 border-slate-200 rounded-3xl p-5 sm:p-6 min-h-[160px] flex flex-col justify-between gap-4 shadow-sm">
-                        <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-extrabold text-slate-700">✍️ บทความภาษาอังกฤษที่คุณเรียง:</span>
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQuizPoolType("unmastered");
+                                startNewStoryPuzzle("unmastered");
+                              }}
+                              className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition cursor-pointer ${
+                                quizPoolType === "unmastered"
+                                  ? "bg-[#F5F1EE] border-[#A28C89] text-[#8E7774]"
+                                  : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100"
+                              }`}
+                            >
+                              เคยเจนแต่ยังจำไม่ได้ ({generatedStoryPools.unmasteredIdsList.length} บทความ)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQuizPoolType("mastered");
+                                startNewStoryPuzzle("mastered");
+                              }}
+                              className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition cursor-pointer ${
+                                quizPoolType === "mastered"
+                                  ? "bg-[#F5F1EE] border-[#A28C89] text-[#8E7774]"
+                                  : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100"
+                              }`}
+                            >
+                              จำได้แล้ว ({generatedStoryPools.masteredIdsList.length} บทความ)
+                            </button>
                           </div>
-                          {selectedStoryChips.length > 0 && (
-                            <div className="flex items-center gap-2">
+                          {storyTargetTokens.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => startNewStoryPuzzle()}
+                              className="text-[11px] font-bold text-slate-500 hover:text-[#A28C89] bg-slate-50 hover:bg-[#F5F1EE] border border-slate-200 px-3 py-1 rounded-xl transition cursor-pointer"
+                            >
+                              🔀 สุ่มบทความอื่น
+                            </button>
+                          )}
+                        </div>
+
+                        {storyTargetTokens.length === 0 ? (
+                          <div className="py-8 px-4 text-center flex flex-col items-center gap-3">
+                            <span className="text-3xl">📜</span>
+                            <h3 className="text-base font-extrabold text-slate-800">
+                              ยังไม่มีบทความที่เคยเจนในหมวด &quot;{quizPoolType === "mastered" ? "จำได้แล้ว" : "เคยเจนแต่ยังจำไม่ได้"}&quot;
+                            </h3>
+                            <p className="text-xs text-slate-500 max-w-md leading-relaxed">
+                              เกมนี้ใช้เฉพาะบทความจริงที่เคยเจนไว้ในหน้าการ์ดเท่านั้น ลองสลับไปอีกหมวด หรือไปเปิดหน้า Grammar Cards เพื่อเจนบทความเพิ่มก่อนนะครับ
+                            </p>
+                            <div className="flex items-center gap-2 mt-1">
                               <button
+                                type="button"
                                 onClick={() => {
-                                  if (selectedStoryChips.length === 0) return;
-                                  const last = selectedStoryChips[selectedStoryChips.length - 1];
-                                  handleRemoveStoryChip(last);
+                                  const nextPool = quizPoolType === "mastered" ? "unmastered" : "mastered";
+                                  setQuizPoolType(nextPool);
+                                  startNewStoryPuzzle(nextPool);
                                 }}
-                                className="text-[10px] font-bold text-rose-600 hover:text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2.5 py-1 rounded-lg transition"
-                                title="ลบคำล่าสุดออก"
+                                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition cursor-pointer"
                               >
-                                ⌫ ลบคำล่าสุด
+                                สลับหมวดบทความ
                               </button>
                               <button
-                                onClick={handleResetStoryChips}
-                                className="text-[10px] font-bold text-slate-500 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-200 px-2.5 py-1 rounded-lg transition"
-                                title="ล้างทั้งหมด"
+                                type="button"
+                                onClick={() => {
+                                  setQuizStarted(false);
+                                  setActiveTab("flashcards");
+                                }}
+                                className="px-4 py-2 rounded-xl bg-[#A28C89] hover:bg-[#8E7774] text-white text-xs font-bold transition cursor-pointer shadow-sm"
                               >
-                                ↺ ล้างกระดาน
+                                ไปหน้า Grammar Cards ➔
                               </button>
                             </div>
-                          )}
-                        </div>
-
-                        {/* Hint for dragging/clicking */}
-                        <div className="text-[10.5px] text-slate-400 font-medium">
-                          💡 คลิกคำศัพท์เพื่อนำออก | คลิกค้างแล้วลากเพื่อสลับตำแหน่งไปวางตรงไหนก็ได้
-                        </div>
-
-                        {/* Selected Chips Box */}
-                        <div className="flex flex-wrap items-center gap-2 min-h-[70px] p-3 bg-slate-50/70 rounded-2xl border border-slate-200">
-                          {selectedStoryChips.length === 0 ? (
-                            <p className="text-xs text-slate-400 font-medium italic w-full text-center py-4">
-                              เริ่มต้นจากกระดานว่าง — คลิกเลือกคำศัพท์จากคลังคำด้านล่างเพื่อเริ่มเรียงบทความ
-                            </p>
-                          ) : (
-                            selectedStoryChips.map((chip, idx) => (
-                              <div
-                                key={chip.id}
-                                draggable
-                                onDragStart={() => handleDragStartChip(idx)}
-                                onDragOver={(e) => handleDragOverChip(e, idx)}
-                                onDrop={() => handleDropChip(idx)}
-                                onClick={() => handleRemoveStoryChip(chip)}
-                                className={`cursor-grab active:cursor-grabbing select-none px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold border transition shadow-2xs flex items-center gap-1.5 group ${
-                                  dragOverChipIndex === idx
-                                    ? "border-sky-500 bg-sky-100 ring-2 ring-sky-300 scale-105"
-                                    : "bg-white border-slate-200 text-slate-800 hover:border-rose-300 hover:bg-rose-50"
-                                }`}
-                                title="คลิกเพื่อนำคำนี้ออก หรือลากเพื่อสลับตำแหน่ง"
-                              >
-                                <span className="text-[11px] text-slate-400 group-hover:text-rose-400">⠿</span>
-                                <span>{chip.word}</span>
-                                <span className="text-[10px] text-slate-300 group-hover:text-rose-600 font-extrabold ml-0.5">✕</span>
-                              </div>
-                            ))
-                          )}
-                        </div>
-
-                        {/* Feedback Banner */}
-                        {storyFeedback === "correct" && (
-                          <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left shadow-xs animate-correct">
-                            <div className="flex items-center gap-3">
-                              <span className="text-2xl">🎉</span>
-                              <div>
-                                <p className="text-xs font-black text-emerald-800 uppercase tracking-wider">ยอดเยี่ยมมาก! เรียงบทความได้ถูกต้อง 100%</p>
-                                <p className="text-xs text-emerald-700 font-medium">คุณเข้าใจโครงสร้างและคำศัพท์บทความนี้ได้อย่างสมบูรณ์แบบ</p>
-                              </div>
-                            </div>
-                            <button
-                              onClick={startNewStoryPuzzle}
-                              className="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs px-5 py-2.5 rounded-xl transition shadow-sm whitespace-nowrap"
-                            >
-                              เล่นบทความถัดไป ➔
-                            </button>
                           </div>
-                        )}
-
-                        {storyFeedback === "incorrect" && (
-                          <div className="bg-rose-50 border border-rose-200 p-3.5 rounded-2xl flex items-center gap-3 text-rose-800 text-xs font-medium shadow-xs animate-shake">
-                            <span className="text-xl">❌</span>
-                            <div className="flex-1">
-                              <p className="font-bold text-rose-900">ยังไม่ถูกต้องทั้งหมด หรือยังเรียงไม่ตรงตามลำดับ</p>
-                              <p className="text-[11px] text-rose-700">ลองลากสลับตำแหน่งคำ หรือคลิกคำที่ไม่ถูกต้องเพื่อนำออกแล้วตรวจใหม่อีกครั้งครับ</p>
+                        ) : (
+                          <>
+                            <div className="flex items-center justify-between flex-wrap gap-2">
+                              <span className="text-xs font-bold text-sky-700 bg-sky-50 border border-sky-100 px-3 py-1 rounded-full flex items-center gap-1.5">
+                                <span>📜</span>
+                                <span>{storyArticleTitle || "โจทย์บทความภาษาไทย"}</span>
+                              </span>
+                              <span className="text-[11px] font-bold text-slate-500 bg-slate-50 px-2.5 py-1 rounded-lg border border-slate-200">
+                                คำที่เลือกแล้ว: <strong className="text-sky-700">{selectedStoryChips.length}</strong> / {storyTargetTokens.length} คำ
+                              </span>
                             </div>
-                          </div>
-                        )}
 
-                        {/* Action Buttons: Check Answer */}
-                        <div className="flex items-center gap-3 pt-2">
-                          <button
-                            onClick={handleCheckStoryAnswer}
-                            disabled={selectedStoryChips.length === 0}
-                            className="flex-1 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 disabled:opacity-50 text-white font-black text-sm py-3 px-6 rounded-2xl transition shadow-md flex items-center justify-center gap-2"
-                          >
-                            <span>✅ ตรวจคำตอบ</span>
-                          </button>
-                          {storyFeedback === "correct" && (
-                            <button
-                              onClick={() => speakWord(storyTargetTokens.join(" "))}
-                              className="bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 font-bold text-xs py-3 px-4 rounded-2xl transition flex items-center gap-1.5"
-                              title="ฟังเสียงบทความที่ถูกต้อง"
-                            >
-                              <span>🔊 ฟังเสียงบทความ</span>
-                            </button>
-                          )}
-                        </div>
+                            <div>
+                              <p className="text-xs font-bold text-slate-500 mb-1.5">
+                                อ่านคำแปลภาษาไทยด้านล่าง แล้วเลือกคำศัพท์ภาษาอังกฤษมาต่อเรียงเป็นบทความที่ถูกต้อง:
+                              </p>
+                              <p className="text-sm sm:text-base font-semibold text-slate-800 leading-relaxed bg-[#f8faff] p-4 rounded-2xl border border-sky-100">
+                                {storyThaiTranslation}
+                              </p>
+                            </div>
+                          </>
+                        )}
                       </div>
 
-                      {/* Word Bank Chips Area */}
-                      <div className="bg-white/90 border border-[#E5E0DC] rounded-3xl p-5 sm:p-6 shadow-sm flex flex-col gap-3">
-                        <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                          <span className="text-xs font-extrabold text-slate-700 flex items-center gap-1.5">
-                            <span>📦</span>
-                            <span>คลังคำศัพท์ที่ให้เลือก ({storyWordChips.length} คำ):</span>
-                          </span>
-                          <span className="text-[10px] text-slate-400">คลิกที่คำศัพท์เพื่อนำไปใส่ในบทความ</span>
-                        </div>
+                      {storyTargetTokens.length > 0 && (
+                        <>
+                          {/* Upgraded Word Chip Builder (Move Left/Right, Insert in Middle, Drag & Drop, Green/Red Highlight!) */}
+                          <WordChipBuilder
+                            selectedChips={selectedStoryChips}
+                            availableChips={storyWordChips}
+                            chipCorrectFlags={storyDiffResult ? storyDiffResult.userTokenCorrectFlags : null}
+                            onChange={(nextSel, nextAvail) => {
+                              setSelectedStoryChips(nextSel);
+                              setStoryWordChips(nextAvail);
+                              setStoryFeedback("none");
+                              setStoryDiffResult(null);
+                            }}
+                          />
 
-                        <div className="flex flex-wrap items-center gap-2 min-h-[60px] p-2 bg-slate-50/50 rounded-2xl border border-slate-100">
-                          {storyWordChips.length === 0 ? (
-                            <p className="text-xs text-slate-400 font-medium italic w-full text-center py-2">
-                              เลือกคำศัพท์ไปหมดแล้ว! กดปุ่ม "ตรวจคำตอบ" ด้านบนได้เลย
-                            </p>
-                          ) : (
-                            storyWordChips.map((chip) => (
+                          {/* Check Answer, Detailed Diff & Reveal Box */}
+                          <div className="bg-white border border-[#E5E0DC] rounded-3xl p-4 sm:p-5 shadow-sm flex flex-col gap-4">
+                            <div className="flex flex-wrap items-center gap-2.5">
                               <button
-                                key={chip.id}
-                                onClick={() => handlePickStoryChip(chip)}
-                                className="bg-white hover:bg-sky-50 active:scale-95 border border-slate-200 hover:border-sky-300 text-slate-700 hover:text-sky-800 px-3 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition shadow-2xs"
+                                type="button"
+                                onClick={handleCheckStoryAnswer}
+                                disabled={selectedStoryChips.length === 0}
+                                className="flex-1 min-w-[160px] bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 disabled:opacity-50 text-white font-black text-sm py-3 px-6 rounded-2xl transition shadow-md flex items-center justify-center gap-2 cursor-pointer"
                               >
-                                {chip.word}
+                                <span>✅ ตรวจคำตอบ</span>
                               </button>
-                            ))
-                          )}
-                        </div>
-                      </div>
+
+                              <button
+                                type="button"
+                                onClick={() => setShowStoryAnswer((prev) => !prev)}
+                                className="py-3 px-4 rounded-2xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 font-extrabold text-xs transition cursor-pointer"
+                              >
+                                {showStoryAnswer ? "🙈 ซ่อนเฉลย" : "💡 ดูเฉลยประโยคที่ถูกต้อง"}
+                              </button>
+
+                              {storyFeedback === "correct" && (
+                                <button
+                                  type="button"
+                                  onClick={() => speakWord(storyTargetTokens.join(" "))}
+                                  className="bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 font-bold text-xs py-3 px-4 rounded-2xl transition flex items-center gap-1.5 cursor-pointer"
+                                  title="ฟังเสียงบทความที่ถูกต้อง"
+                                >
+                                  <span>🔊 ฟังเสียงบทความ</span>
+                                </button>
+                              )}
+                            </div>
+
+                            {/* Correct Banner */}
+                            {storyFeedback === "correct" && (
+                              <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left shadow-xs animate-correct">
+                                <div className="flex items-center gap-3">
+                                  <span className="text-2xl">🎉</span>
+                                  <div>
+                                    <p className="text-xs font-black text-emerald-800 uppercase tracking-wider">ยอดเยี่ยมมาก! เรียงบทความได้ถูกต้อง 100%</p>
+                                    <p className="text-xs text-emerald-700 font-medium">คุณเข้าใจโครงสร้างและคำศัพท์บทความนี้ได้อย่างสมบูรณ์แบบ</p>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => startNewStoryPuzzle()}
+                                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs px-5 py-2.5 rounded-xl transition shadow-sm whitespace-nowrap cursor-pointer"
+                                >
+                                  เล่นบทความถัดไป ➔
+                                </button>
+                              </div>
+                            )}
+
+                            {/* Incorrect Detailed Diff Banner */}
+                            {storyFeedback === "incorrect" && storyDiffResult && (
+                              <div className="bg-rose-50/70 border border-rose-200 p-4 rounded-2xl flex flex-col gap-3">
+                                <div className="flex items-center justify-between flex-wrap gap-2">
+                                  <span className="text-xs font-black text-rose-900">
+                                    ❌ ยังเรียงไม่ถูกทั้งหมด — ถูกตำแหน่ง {storyDiffResult.correctCount} / {storyDiffResult.totalTarget} คำ
+                                  </span>
+                                  <span className="text-[10px] font-bold text-slate-500">
+                                    🟢 ถูก • 🔴 ผิด (ขีดฆ่า → คำที่ถูก) • 🟠 คำที่ขาด
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 bg-white p-3.5 rounded-xl border border-rose-100 leading-relaxed text-xs sm:text-sm font-semibold">
+                                  {storyDiffResult.segments.map((seg, idx) => {
+                                    if (seg.type === "correct") {
+                                      return (
+                                        <span key={idx} className="text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-md">
+                                          {seg.word}
+                                        </span>
+                                      );
+                                    }
+                                    if (seg.type === "wrong") {
+                                      return (
+                                        <span key={idx} className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded-md">
+                                          <span className="text-rose-600 line-through">{seg.userWord}</span>
+                                          <span className="text-slate-400 text-[10px]">→</span>
+                                          <span className="text-emerald-700 font-extrabold">{seg.expectedWord}</span>
+                                        </span>
+                                      );
+                                    }
+                                    if (seg.type === "missing") {
+                                      return (
+                                        <span key={idx} className="text-amber-800 bg-amber-50 border border-dashed border-amber-400 px-1.5 py-0.5 rounded-md">
+                                          +{seg.expectedWord}
+                                        </span>
+                                      );
+                                    }
+                                    return (
+                                      <span key={idx} className="text-rose-600 bg-rose-50 border border-rose-200 line-through px-1.5 py-0.5 rounded-md">
+                                        {seg.userWord}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                                <p className="text-[11px] text-rose-700 font-medium">
+                                  💡 แตะที่ชิปสีแดงด้านบนเพื่อ <strong>เลื่อนซ้าย-ขวา</strong> หรือ <strong>แทรกคำ</strong> แก้เฉพาะจุดที่ผิดได้เลย!
+                                </p>
+                              </div>
+                            )}
+
+                            {/* Full Answer Reveal Box */}
+                            {showStoryAnswer && (
+                              <div className="bg-[#FAF7F5] border border-[#E5DDD8] p-4 rounded-2xl flex flex-col gap-2">
+                                <div className="flex items-center justify-between flex-wrap gap-2">
+                                  <span className="text-xs font-extrabold text-[#8E7774]">💡 เฉลยประโยคภาษาอังกฤษที่ถูกต้อง:</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => speakWord(storyTargetTokens.join(" "), undefined, "-2%")}
+                                    className="text-[11px] font-bold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 px-2.5 py-1 rounded-lg transition cursor-pointer"
+                                  >
+                                    🔊 ฟังเสียงเฉลย
+                                  </button>
+                                </div>
+                                <p className="text-sm font-bold text-slate-800 leading-relaxed bg-white p-3 rounded-xl border border-[#E5DDD8]">
+                                  {storyTargetTokens.join(" ")}
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        </>
+                      )}
                     </div>
                   ) : (
                     currentQuizWord && (
