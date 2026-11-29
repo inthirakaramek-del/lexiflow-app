@@ -14,8 +14,12 @@ interface ListeningQuizGameProps {
   onChangePoolType: (pool: "unmastered" | "mastered") => void;
   speakWord: (rawText: string, customVoice?: string, customRate?: string) => void;
   ttsSpeakingText: string | null;
-  onScoreResult: (isCorrect: boolean) => void;
+  onScoreResult?: (isCorrect: boolean) => void;
   onGoToFlashcards: () => void;
+  /** Optional: lock initial article to the current flashcard being studied */
+  initialWordId?: string | null;
+  /** Show dropdown to pick any generated article directly */
+  showArticlePicker?: boolean;
 }
 
 export default function ListeningQuizGame({
@@ -28,6 +32,8 @@ export default function ListeningQuizGame({
   ttsSpeakingText,
   onScoreResult,
   onGoToFlashcards,
+  initialWordId = null,
+  showArticlePicker = false,
 }: ListeningQuizGameProps) {
   const [inputMode, setInputMode] = useState<"typing" | "chips">("typing");
   const [currentWordId, setCurrentWordId] = useState<string | null>(null);
@@ -40,22 +46,25 @@ export default function ListeningQuizGame({
   const [hasScoredThisCard, setHasScoredThisCard] = useState(false);
 
   // Strictly real AI-generated cards ONLY (never fallback cards!)
-  const { masteredGeneratedIds, unmasteredGeneratedIds } = useMemo(() => {
+  const { masteredGeneratedIds, unmasteredGeneratedIds, allGeneratedIds } = useMemo(() => {
     const masteredSet = new Set(masteredIds);
     const mIds: string[] = [];
     const uIds: string[] = [];
+    const allIds: string[] = [];
     for (const key of Object.keys(cardCache)) {
       if (!isRealGeneratedCard(cardCache[key])) continue;
+      allIds.push(key);
       if (masteredSet.has(key)) {
         mIds.push(key);
       } else {
         uIds.push(key);
       }
     }
-    return { masteredGeneratedIds: mIds, unmasteredGeneratedIds: uIds };
+    return { masteredGeneratedIds: mIds, unmasteredGeneratedIds: uIds, allGeneratedIds: allIds };
   }, [cardCache, masteredIds]);
 
   const activePoolIds = poolType === "mastered" ? masteredGeneratedIds : unmasteredGeneratedIds;
+  const hasCurrentCardArticle = Boolean(initialWordId && isRealGeneratedCard(cardCache[initialWordId]));
 
   const loadArticle = useCallback(
     (wordId: string | null) => {
@@ -101,15 +110,18 @@ export default function ListeningQuizGame({
     loadArticle(nextId);
   }, [activePoolIds, currentWordId, loadArticle]);
 
-  // Auto-load when pool changes or on first mount
+  // Auto-load initialWordId (when embedded on Grammar Cards) or from active pool
   useEffect(() => {
-    if (activePoolIds.length === 0) {
+    if (initialWordId && isRealGeneratedCard(cardCache[initialWordId])) {
+      loadArticle(initialWordId);
+    } else if (activePoolIds.length === 0) {
       loadArticle(null);
     } else if (!currentWordId || !activePoolIds.includes(currentWordId)) {
       const nextId = activePoolIds[Math.floor(Math.random() * activePoolIds.length)];
       loadArticle(nextId);
     }
-  }, [activePoolIds, currentWordId, loadArticle]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialWordId, poolType]);
 
   const currentCard = currentWordId ? cardCache[currentWordId] : null;
   const currentVocabWord = useMemo(
@@ -147,7 +159,7 @@ export default function ListeningQuizGame({
 
     if (result.isPerfect && !hasScoredThisCard) {
       setHasScoredThisCard(true);
-      onScoreResult(true);
+      onScoreResult?.(true);
     }
   };
 
@@ -159,28 +171,78 @@ export default function ListeningQuizGame({
           <div className="flex flex-col gap-1">
             <span className="text-[11px] font-bold text-slate-500">แหล่งบทความที่เคยเจนไว้แล้วเท่านั้น:</span>
             <div className="flex flex-wrap gap-1.5">
+              {hasCurrentCardArticle && (
+                <button
+                  type="button"
+                  onClick={() => loadArticle(initialWordId!)}
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition cursor-pointer ${
+                    currentWordId === initialWordId
+                      ? "bg-sky-50 border-sky-400 text-sky-800"
+                      : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-sky-50"
+                  }`}
+                >
+                  📌 บทความของการ์ดนี้
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => onChangePoolType("unmastered")}
+                onClick={() => {
+                  onChangePoolType("unmastered");
+                  if (unmasteredGeneratedIds.length > 0) {
+                    const nextId = unmasteredGeneratedIds[Math.floor(Math.random() * unmasteredGeneratedIds.length)];
+                    loadArticle(nextId);
+                  } else {
+                    loadArticle(null);
+                  }
+                }}
                 className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition cursor-pointer ${
-                  poolType === "unmastered"
+                  poolType === "unmastered" && (!hasCurrentCardArticle || currentWordId !== initialWordId)
                     ? "bg-[#F5F1EE] border-[#A28C89] text-[#8E7774]"
                     : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100"
                 }`}
               >
-                เคยเจนแต่ยังจำไม่ได้ ({unmasteredGeneratedIds.length} บทความ)
+                เคยเจนแต่ยังจำไม่ได้ ({unmasteredGeneratedIds.length})
               </button>
               <button
                 type="button"
-                onClick={() => onChangePoolType("mastered")}
+                onClick={() => {
+                  onChangePoolType("mastered");
+                  if (masteredGeneratedIds.length > 0) {
+                    const nextId = masteredGeneratedIds[Math.floor(Math.random() * masteredGeneratedIds.length)];
+                    loadArticle(nextId);
+                  } else {
+                    loadArticle(null);
+                  }
+                }}
                 className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition cursor-pointer ${
-                  poolType === "mastered"
+                  poolType === "mastered" && (!hasCurrentCardArticle || currentWordId !== initialWordId)
                     ? "bg-[#F5F1EE] border-[#A28C89] text-[#8E7774]"
                     : "bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100"
                 }`}
               >
-                จำได้แล้ว ({masteredGeneratedIds.length} บทความ)
+                จำได้แล้ว ({masteredGeneratedIds.length})
               </button>
+              {showArticlePicker && allGeneratedIds.length > 0 && (
+                <select
+                  value={currentWordId || ""}
+                  onChange={(e) => {
+                    if (e.target.value) loadArticle(e.target.value);
+                  }}
+                  className="bg-slate-50 border border-slate-200 text-slate-700 text-[11px] font-bold rounded-xl px-2.5 py-1.5 focus:outline-none max-w-[180px]"
+                  title="เลือกบทความที่เคยเจนไว้แล้ว"
+                >
+                  {allGeneratedIds.map((id) => {
+                    const w = vocab.find((v) => v.id === id);
+                    const title = cardCache[id]?.articleTitle || w?.word || id;
+                    const isM = masteredIds.includes(id);
+                    return (
+                      <option key={id} value={id}>
+                        {isM ? "✓ " : ""}{w ? `${w.word} — ` : ""}{title}
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
             </div>
           </div>
 

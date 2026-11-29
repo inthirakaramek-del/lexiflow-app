@@ -7,6 +7,8 @@ import { CardData, generateFallbackCard } from "./utils/fallbackGenerator";
 import CardNoteEditor, { CardNoteViewer, hasCardNoteContent, getNotePlainText } from "./components/CardNoteEditor";
 import WordChipBuilder from "./components/WordChipBuilder";
 import ListeningQuizGame from "./components/ListeningQuizGame";
+import StoryPuzzleGame from "./components/StoryPuzzleGame";
+import SavedWordSpellingGame from "./components/SavedWordSpellingGame";
 import { diffWordLists, isRealGeneratedCard, WordDiffResult } from "./utils/quizDiff";
 
 // 10 Natural AI Neural Voices (100% Free via Edge Neural TTS)
@@ -631,6 +633,7 @@ export default function Home() {
   const [currentCardIndex, setCurrentCardIndex] = useState(0);
   const [showStoryTranslation, setShowStoryTranslation] = useState(false);
   const [showCardNote, setShowCardNote] = useState(false);
+  const [cardPracticeMode, setCardPracticeMode] = useState<"study" | "spelling" | "story" | "listening">("study");
   const touchStartPos = useRef<{ x: number; y: number } | null>(null);
   const isTouchDragging = useRef(false);
   const [cardTransition, setCardTransition] = useState<"none" | "swipe-left" | "swipe-right">("none");
@@ -678,10 +681,41 @@ export default function Home() {
 
   const currentWordObj = flashcardWords[currentCardIndex] || null;
 
-  // Always close card note by default whenever switching to a different word
+  // Always close card note & return to study view whenever switching to a different word
   useEffect(() => {
     setShowCardNote(false);
+    setCardPracticeMode("study");
   }, [currentWordObj?.id]);
+
+  // Words saved in reviewWords that belong to THIS specific article page
+  const savedWordsForCurrentArticle = useMemo(() => {
+    if (!currentWordObj) return [];
+    const articleWordTokens = new Set<string>();
+    articleWordTokens.add(currentWordObj.word.toLowerCase().trim());
+
+    const cardForArticle = activeCardData || cardCache[currentWordObj.id];
+    if (cardForArticle && Array.isArray(cardForArticle.sentences)) {
+      for (const s of cardForArticle.sentences) {
+        const words = (s.sentence || "").match(/[a-zA-Z'-]+/g) || [];
+        for (const w of words) {
+          articleWordTokens.add(w.toLowerCase());
+        }
+      }
+    }
+
+    const seen = new Set<string>();
+    return reviewWords.filter((rw) => {
+      const lower = rw.word.toLowerCase().trim();
+      if (!lower || seen.has(lower)) return false;
+      const belongsToThisCard =
+        rw.sourceWordId === currentWordObj.id || articleWordTokens.has(lower);
+      if (belongsToThisCard) {
+        seen.add(lower);
+        return true;
+      }
+      return false;
+    });
+  }, [currentWordObj, activeCardData, cardCache, reviewWords]);
 
   // Save current word ID & deck to localStorage AND sync to Supabase cloud across devices
   useEffect(() => {
@@ -1111,9 +1145,9 @@ export default function Home() {
     });
   };
 
-  // Keyboard controls for flashcards
+  // Keyboard controls for flashcards (disabled while playing mini-games on card)
   useEffect(() => {
-    if (activeTab !== "flashcards") return;
+    if (activeTab !== "flashcards" || cardPracticeMode !== "study") return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const targetEl = e.target as HTMLElement | null;
@@ -1137,7 +1171,7 @@ export default function Home() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [activeTab, flashcardWords, currentCardIndex]);
+  }, [activeTab, cardPracticeMode, flashcardWords, currentCardIndex]);
 
   const handleCardNext = (direction: "swipe-left" | "swipe-right") => {
     if (flashcardWords.length === 0) return;
@@ -1945,7 +1979,99 @@ export default function Home() {
                 </button>
               </div>
             ) : (
-                <div className="w-full flex flex-col gap-6 items-center">
+                <div className="w-full flex flex-col gap-5 items-center">
+                  {/* 4-Mode Switcher Bar on Grammar Cards Page */}
+                  <div className="w-full max-w-3xl bg-white/95 border border-[#E5E0DC] rounded-2xl p-2 flex flex-wrap items-center justify-center gap-1.5 shadow-sm">
+                    <button
+                      type="button"
+                      onClick={() => setCardPracticeMode("study")}
+                      className={`flex-1 min-w-[120px] py-2 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                        cardPracticeMode === "study"
+                          ? "bg-[#A28C89] text-white shadow-sm"
+                          : "bg-slate-50 hover:bg-[#F5F1EE] text-slate-600"
+                      }`}
+                    >
+                      <span>📖</span>
+                      <span>การ์ดบทความ</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCardPracticeMode("spelling")}
+                      className={`flex-1 min-w-[140px] py-2 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                        cardPracticeMode === "spelling"
+                          ? "bg-amber-500 text-white shadow-sm"
+                          : "bg-slate-50 hover:bg-amber-50 text-slate-600 hover:text-amber-800"
+                      }`}
+                    >
+                      <span>✍️</span>
+                      <span>เขียนศัพท์ที่บันทึก ({savedWordsForCurrentArticle.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCardPracticeMode("story")}
+                      className={`flex-1 min-w-[130px] py-2 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                        cardPracticeMode === "story"
+                          ? "bg-indigo-500 text-white shadow-sm"
+                          : "bg-slate-50 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700"
+                      }`}
+                    >
+                      <span>🧩</span>
+                      <span>เรียงประโยคจากไทย</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCardPracticeMode("listening")}
+                      className={`flex-1 min-w-[120px] py-2 px-3 rounded-xl text-xs font-extrabold transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                        cardPracticeMode === "listening"
+                          ? "bg-teal-500 text-white shadow-sm"
+                          : "bg-slate-50 hover:bg-teal-50 text-slate-600 hover:text-teal-700"
+                      }`}
+                    >
+                      <span>🎧</span>
+                      <span>ฟังบทความ</span>
+                    </button>
+                  </div>
+
+                  {cardPracticeMode === "spelling" && currentWordObj ? (
+                    <SavedWordSpellingGame
+                      articleWordId={currentWordObj.id}
+                      articleTitle={activeCardData?.articleTitle || currentWordObj.word}
+                      savedWordsForArticle={savedWordsForCurrentArticle}
+                      speakWord={speakWord}
+                      ttsSpeakingText={ttsSpeakingText}
+                      onBackToCard={() => setCardPracticeMode("study")}
+                    />
+                  ) : cardPracticeMode === "story" && currentWordObj ? (
+                    <div className="w-full max-w-3xl">
+                      <StoryPuzzleGame
+                        vocab={VOCAB}
+                        cardCache={cardCache}
+                        masteredIds={progress.masteredIds}
+                        poolType={quizPoolType}
+                        onChangePoolType={(pool) => setQuizPoolType(pool)}
+                        speakWord={speakWord}
+                        onGoToFlashcards={() => setCardPracticeMode("study")}
+                        initialWordId={currentWordObj.id}
+                        showArticlePicker
+                      />
+                    </div>
+                  ) : cardPracticeMode === "listening" && currentWordObj ? (
+                    <div className="w-full max-w-3xl">
+                      <ListeningQuizGame
+                        vocab={VOCAB}
+                        cardCache={cardCache}
+                        masteredIds={progress.masteredIds}
+                        poolType={quizPoolType}
+                        onChangePoolType={(pool) => setQuizPoolType(pool)}
+                        speakWord={speakWord}
+                        ttsSpeakingText={ttsSpeakingText}
+                        onGoToFlashcards={() => setCardPracticeMode("study")}
+                        initialWordId={currentWordObj.id}
+                        showArticlePicker
+                      />
+                    </div>
+                  ) : (
+                    <>
                   {/* API Warning/Error Alert Banner */}
                   {apiError && (
                     <div className="w-full max-w-3xl bg-amber-50 border border-amber-200 text-amber-800 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs shadow-sm">
@@ -2437,6 +2563,8 @@ export default function Home() {
                           </span>
                         </div>
                       </div>
+                    </>
+                  )}
 
                   {/* Interactive Controls & Swipe Buttons */}
                   <div className="w-full max-w-xl flex items-center justify-between gap-4">

@@ -135,3 +135,114 @@ export function diffWordLists(userTokens: string[], targetTokens: string[]): Wor
     userTokenCorrectFlags,
   };
 }
+
+export type CharDiffSegment =
+  | { type: "correct"; char: string }
+  | { type: "wrong"; userChar: string; expectedChar: string }
+  | { type: "missing"; expectedChar: string }
+  | { type: "extra"; userChar: string };
+
+export interface CharDiffResult {
+  segments: CharDiffSegment[];
+  correctCount: number;
+  totalTarget: number;
+  isPerfect: boolean;
+}
+
+/**
+ * Character-by-character LCS diff for spelling practice.
+ * Wrong/extra characters are highlighted in red; missing positions show a blank slot.
+ */
+export function diffCharacters(userInput: string, targetWord: string): CharDiffResult {
+  const cleanUser = userInput.trim();
+  const cleanTarget = targetWord.trim();
+  const uChars = Array.from(cleanUser);
+  const tChars = Array.from(cleanTarget);
+  const m = uChars.length;
+  const n = tChars.length;
+
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      if (uChars[i].toLowerCase() === tChars[j].toLowerCase()) {
+        dp[i][j] = dp[i + 1][j + 1] + 1;
+      } else {
+        dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+  }
+
+  const rawOps: Array<
+    | { type: "correct"; uIdx: number; tIdx: number }
+    | { type: "extra"; uIdx: number }
+    | { type: "missing"; tIdx: number }
+  > = [];
+
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (uChars[i].toLowerCase() === tChars[j].toLowerCase()) {
+      rawOps.push({ type: "correct", uIdx: i, tIdx: j });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      rawOps.push({ type: "extra", uIdx: i });
+      i++;
+    } else {
+      rawOps.push({ type: "missing", tIdx: j });
+      j++;
+    }
+  }
+  while (i < m) {
+    rawOps.push({ type: "extra", uIdx: i });
+    i++;
+  }
+  while (j < n) {
+    rawOps.push({ type: "missing", tIdx: j });
+    j++;
+  }
+
+  const segments: CharDiffSegment[] = [];
+  let correctCount = 0;
+  let k = 0;
+  while (k < rawOps.length) {
+    const cur = rawOps[k];
+    if (cur.type === "correct") {
+      correctCount++;
+      segments.push({ type: "correct", char: tChars[cur.tIdx] });
+      k++;
+    } else if (cur.type === "extra" && k + 1 < rawOps.length && rawOps[k + 1].type === "missing") {
+      const next = rawOps[k + 1] as { type: "missing"; tIdx: number };
+      segments.push({
+        type: "wrong",
+        userChar: uChars[cur.uIdx],
+        expectedChar: tChars[next.tIdx],
+      });
+      k += 2;
+    } else if (cur.type === "missing" && k + 1 < rawOps.length && rawOps[k + 1].type === "extra") {
+      const next = rawOps[k + 1] as { type: "extra"; uIdx: number };
+      segments.push({
+        type: "wrong",
+        userChar: uChars[next.uIdx],
+        expectedChar: tChars[cur.tIdx],
+      });
+      k += 2;
+    } else if (cur.type === "extra") {
+      segments.push({ type: "extra", userChar: uChars[cur.uIdx] });
+      k++;
+    } else {
+      segments.push({ type: "missing", expectedChar: tChars[cur.tIdx] });
+      k++;
+    }
+  }
+
+  const isPerfect =
+    cleanUser.toLowerCase() === cleanTarget.toLowerCase() && n > 0;
+
+  return {
+    segments,
+    correctCount,
+    totalTarget: n,
+    isPerfect,
+  };
+}
