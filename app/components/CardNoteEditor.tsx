@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 
 export interface NoteTable {
   id: string;
+  kind?: "normal" | "verb3";
   rows: string[][];
 }
 
@@ -121,9 +122,79 @@ interface CardNoteEditorProps {
   wordId: string;
   rawValue: string;
   onSave: (wordId: string, serialized: string) => void;
+  debounceMs?: number;
+  hideSaveStatus?: boolean;
 }
 
-export default function CardNoteEditor({ wordId, rawValue, onSave }: CardNoteEditorProps) {
+export function CardNoteViewer({ rawValue }: { rawValue?: string }) {
+  const parsed = parseCardNote(rawValue);
+  const hasText = stripHtmlToText(parsed.html).length > 0;
+  if (!hasText && parsed.tables.length === 0) return null;
+
+  return (
+    <div className="bg-[#FCFBF9] border border-[#E5DDD8] rounded-xl p-2.5 space-y-2 mt-1.5 text-left">
+      {hasText && (
+        <div
+          className="text-xs text-slate-700 leading-relaxed whitespace-pre-wrap break-words"
+          dangerouslySetInnerHTML={{ __html: parsed.html }}
+        />
+      )}
+      {parsed.tables.map((tbl, tIdx) => {
+        const isVerb3 = tbl.kind === "verb3";
+        return (
+          <div
+            key={tbl.id || tIdx}
+            className={`border rounded-lg overflow-hidden bg-white ${
+              isVerb3 ? "border-teal-200" : "border-[#E5DDD8]"
+            }`}
+          >
+            {isVerb3 && (
+              <div className="bg-teal-50/80 px-2 py-0.5 border-b border-teal-100 text-[9.5px] font-extrabold text-teal-700">
+                ⚡ กริยา 3 ช่อง
+              </div>
+            )}
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left">
+                <tbody>
+                  {tbl.rows.map((row, rIdx) => (
+                    <tr
+                      key={rIdx}
+                      className={
+                        rIdx === 0
+                          ? isVerb3
+                            ? "bg-teal-50/60"
+                            : "bg-[#F5F1EE]/65"
+                          : "bg-white"
+                      }
+                    >
+                      {row.map((cellHtml, cIdx) => (
+                        <td
+                          key={cIdx}
+                          className={`border px-2 py-1 text-[11px] align-top break-words whitespace-pre-wrap ${
+                            isVerb3 ? "border-teal-100" : "border-[#E5DDD8]"
+                          } ${rIdx === 0 ? "font-bold text-slate-700" : "text-slate-700"}`}
+                          dangerouslySetInnerHTML={{ __html: cellHtml || "&nbsp;" }}
+                        />
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export default function CardNoteEditor({
+  wordId,
+  rawValue,
+  onSave,
+  debounceMs = 550,
+  hideSaveStatus = false,
+}: CardNoteEditorProps) {
   const initialParsed = parseCardNote(rawValue);
   const [tables, setTables] = useState<NoteTable[]>(initialParsed.tables);
   const [activeColor, setActiveColor] = useState<string>(NOTE_TEXT_COLORS[0].hex);
@@ -187,7 +258,7 @@ export default function CardNoteEditor({ wordId, rawValue, onSave }: CardNoteEdi
       clearTimeout(debounceTimerRef.current);
     }
 
-    if (immediate) {
+    if (immediate || debounceMs <= 0) {
       onSave(wordId, serialized);
       setSaveIndicator("saved");
       return;
@@ -197,7 +268,7 @@ export default function CardNoteEditor({ wordId, rawValue, onSave }: CardNoteEdi
     debounceTimerRef.current = setTimeout(() => {
       onSave(wordId, serialized);
       setSaveIndicator("saved");
-    }, 550);
+    }, debounceMs);
   };
 
   const applyColor = (hex: string) => {
@@ -229,7 +300,23 @@ export default function CardNoteEditor({ wordId, rawValue, onSave }: CardNoteEdi
     const cCount = Math.min(6, Math.max(1, newCols));
     const newTable: NoteTable = {
       id: `tbl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: "normal",
       rows: Array.from({ length: rCount }, () => Array.from({ length: cCount }, () => "")),
+    };
+    const updatedTables = [...tablesRef.current, newTable];
+    setTables(updatedTables);
+    setShowTableCreator(false);
+    scheduleSave(htmlRef.current, updatedTables, true);
+  };
+
+  const handleCreateVerb3Table = () => {
+    const newTable: NoteTable = {
+      id: `tbl-v3-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: "verb3",
+      rows: [
+        ["V1", "V2", "V3"],
+        ["", "", ""],
+      ],
     };
     const updatedTables = [...tablesRef.current, newTable];
     setTables(updatedTables);
@@ -365,9 +452,11 @@ export default function CardNoteEditor({ wordId, rawValue, onSave }: CardNoteEdi
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-[10px] font-semibold text-slate-400">
-            {saveIndicator === "saving" ? "กำลังบันทึก..." : "✓ บันทึกแล้ว"}
-          </span>
+          {!hideSaveStatus && (
+            <span className="text-[10px] font-semibold text-slate-400">
+              {saveIndicator === "saving" ? "กำลังบันทึก..." : "✓ บันทึกแล้ว"}
+            </span>
+          )}
           <button
             type="button"
             onClick={clearEntireNote}
@@ -379,64 +468,85 @@ export default function CardNoteEditor({ wordId, rawValue, onSave }: CardNoteEdi
         </div>
       </div>
 
-      {/* Optional Table Creator Panel (Only shown when user clicks "+ ตาราง") */}
+      {/* Optional Table Creator Panel (Choose Normal Table OR Verb 3 Forms Table!) */}
       {showTableCreator && (
-        <div className="bg-[#FAF7F5] border border-[#E5DDD8] rounded-xl p-2.5 flex items-center justify-between flex-wrap gap-2">
-          <div className="flex items-center gap-3 flex-wrap text-xs font-bold text-slate-700">
-            <div className="flex items-center gap-1.5">
-              <span>แถว:</span>
-              <button
-                type="button"
-                onClick={() => setNewRows((r) => Math.max(1, r - 1))}
-                className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
-              >
-                -
-              </button>
-              <span className="w-5 text-center">{newRows}</span>
-              <button
-                type="button"
-                onClick={() => setNewRows((r) => Math.min(10, r + 1))}
-                className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
-              >
-                +
-              </button>
+        <div className="bg-[#FAF7F5] border border-[#E5DDD8] rounded-xl p-3 flex flex-col gap-2.5">
+          {/* Quick 1-click Verb 3 Forms Table */}
+          <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-[#E5DDD8]/80">
+            <div className="flex flex-col">
+              <span className="text-xs font-extrabold text-teal-800 flex items-center gap-1">
+                <span>⚡</span> ตารางกริยา 3 ช่อง (V1 | V2 | V3)
+              </span>
+              <span className="text-[10px] text-slate-500">สร้างหัวตาราง V1, V2, V3 ให้อัตโนมัติทันที</span>
             </div>
-
-            <div className="flex items-center gap-1.5">
-              <span>คอลัมน์:</span>
-              <button
-                type="button"
-                onClick={() => setNewCols((c) => Math.max(1, c - 1))}
-                className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
-              >
-                -
-              </button>
-              <span className="w-5 text-center">{newCols}</span>
-              <button
-                type="button"
-                onClick={() => setNewCols((c) => Math.min(6, c + 1))}
-                className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
-              >
-                +
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleCreateVerb3Table}
+              className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-extrabold transition shadow-xs cursor-pointer"
+            >
+              + สร้างตารางกริยา 3 ช่อง
+            </button>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleCreateTable}
-              className="px-3 py-1 rounded-lg bg-[#A28C89] hover:bg-[#8E7774] text-white text-[11px] font-bold transition shadow-xs cursor-pointer"
-            >
-              สร้างตาราง ({newRows}×{newCols})
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowTableCreator(false)}
-              className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-slate-700 text-[11px] font-bold transition cursor-pointer"
-            >
-              ยกเลิก
-            </button>
+          {/* Custom Normal Table */}
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-3 flex-wrap text-xs font-bold text-slate-700">
+              <span className="text-slate-600">📋 ตารางธรรมดา:</span>
+              <div className="flex items-center gap-1.5">
+                <span>แถว:</span>
+                <button
+                  type="button"
+                  onClick={() => setNewRows((r) => Math.max(1, r - 1))}
+                  className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                >
+                  -
+                </button>
+                <span className="w-5 text-center">{newRows}</span>
+                <button
+                  type="button"
+                  onClick={() => setNewRows((r) => Math.min(10, r + 1))}
+                  className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <span>คอลัมน์:</span>
+                <button
+                  type="button"
+                  onClick={() => setNewCols((c) => Math.max(1, c - 1))}
+                  className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                >
+                  -
+                </button>
+                <span className="w-5 text-center">{newCols}</span>
+                <button
+                  type="button"
+                  onClick={() => setNewCols((c) => Math.min(6, c + 1))}
+                  className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleCreateTable}
+                className="px-3 py-1 rounded-lg bg-[#A28C89] hover:bg-[#8E7774] text-white text-[11px] font-bold transition shadow-xs cursor-pointer"
+              >
+                สร้างตาราง ({newRows}×{newCols})
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTableCreator(false)}
+                className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-slate-700 text-[11px] font-bold transition cursor-pointer"
+              >
+                ปิด
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -456,11 +566,13 @@ export default function CardNoteEditor({ wordId, rawValue, onSave }: CardNoteEdi
       {/* Optional User-Created Tables (Only rendered if user clicked "+ ตาราง") */}
       {tables.length > 0 && (
         <div className="space-y-3 pt-1">
-          {tables.map((tbl, tIdx) => (
-            <div key={tbl.id} className="border border-[#E5DDD8] rounded-xl overflow-hidden bg-white shadow-2xs">
-              <div className="bg-[#FAF7F5] px-2.5 py-1.5 border-b border-[#E5DDD8] flex items-center justify-between flex-wrap gap-1.5">
-                <span className="text-[10px] font-extrabold text-[#A28C89] uppercase tracking-wider">
-                  📊 ตาราง {tables.length > 1 ? `#${tIdx + 1}` : ""} ({tbl.rows.length}×{tbl.rows[0]?.length || 0})
+          {tables.map((tbl, tIdx) => {
+            const isVerb3 = tbl.kind === "verb3";
+            return (
+            <div key={tbl.id} className={`border rounded-xl overflow-hidden bg-white shadow-2xs ${isVerb3 ? "border-teal-200" : "border-[#E5DDD8]"}`}>
+              <div className={`px-2.5 py-1.5 border-b flex items-center justify-between flex-wrap gap-1.5 ${isVerb3 ? "bg-teal-50/75 border-teal-200" : "bg-[#FAF7F5] border-[#E5DDD8]"}`}>
+                <span className={`text-[10px] font-extrabold uppercase tracking-wider ${isVerb3 ? "text-teal-700" : "text-[#A28C89]"}`}>
+                  {isVerb3 ? "⚡ ตารางกริยา 3 ช่อง" : `📊 ตาราง ${tables.length > 1 ? `#${tIdx + 1}` : ""}`} ({tbl.rows.length}×{tbl.rows[0]?.length || 0})
                 </span>
                 <div className="flex items-center gap-1 flex-wrap">
                   <button
@@ -513,12 +625,18 @@ export default function CardNoteEditor({ wordId, rawValue, onSave }: CardNoteEdi
                     {tbl.rows.map((row, rIdx) => (
                       <tr
                         key={rIdx}
-                        className={rIdx === 0 ? "bg-[#F5F1EE]/65" : "bg-white"}
+                        className={
+                          rIdx === 0
+                            ? isVerb3
+                              ? "bg-teal-50/50"
+                              : "bg-[#F5F1EE]/65"
+                            : "bg-white"
+                        }
                       >
                         {row.map((cellHtml, cIdx) => (
                           <td
                             key={cIdx}
-                            className="border border-[#E5DDD8] p-0 align-top"
+                            className={`border p-0 align-top ${isVerb3 ? "border-teal-100" : "border-[#E5DDD8]"}`}
                           >
                             <EditableCell
                               cellKey={`${wordId}-${tbl.id}-${rIdx}-${cIdx}`}
@@ -534,7 +652,8 @@ export default function CardNoteEditor({ wordId, rawValue, onSave }: CardNoteEdi
                 </table>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

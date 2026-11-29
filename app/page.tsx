@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { VOCAB } from "./vocab";
 import { Word, UserProgress, ReviewWord, GeneralNote } from "./types";
 import { CardData, generateFallbackCard } from "./utils/fallbackGenerator";
-import CardNoteEditor, { hasCardNoteContent, getNotePlainText } from "./components/CardNoteEditor";
+import CardNoteEditor, { CardNoteViewer, hasCardNoteContent, getNotePlainText } from "./components/CardNoteEditor";
 import WordChipBuilder from "./components/WordChipBuilder";
 import ListeningQuizGame from "./components/ListeningQuizGame";
 import { diffWordLists, isRealGeneratedCard, WordDiffResult } from "./utils/quizDiff";
@@ -84,6 +84,9 @@ export default function Home() {
   const [customWordPos, setCustomWordPos] = useState("n.");
   const [customWordTranslation, setCustomWordTranslation] = useState("");
   const [customWordPronunciation, setCustomWordPronunciation] = useState("");
+  const [customWordNotes, setCustomWordNotes] = useState("");
+  const [showModalNote, setShowModalNote] = useState(false);
+  const [expandedReviewNoteIds, setExpandedReviewNoteIds] = useState<string[]>([]);
   const isGeneratingRef = useRef(false);
 
   // Notebook editor states
@@ -404,7 +407,8 @@ export default function Home() {
     wordTranslation: string,
     sourceWordId?: string,
     isCustom = false,
-    thaiPronunciation?: string
+    thaiPronunciation?: string,
+    notes?: string
   ) => {
     const cleanWord = wordText.trim();
     const cleanTrans = wordTranslation.trim();
@@ -420,7 +424,8 @@ export default function Home() {
               ...rw,
               pos: wordPos || rw.pos,
               translation: cleanTrans || rw.translation,
-              thaiPronunciation: thaiPronunciation !== undefined ? thaiPronunciation.trim() : rw.thaiPronunciation
+              thaiPronunciation: thaiPronunciation !== undefined ? thaiPronunciation.trim() : rw.thaiPronunciation,
+              notes: notes !== undefined ? notes : rw.notes
             }
           : rw
       );
@@ -431,6 +436,7 @@ export default function Home() {
         pos: wordPos || "n.",
         translation: cleanTrans || "คำแปลของคำนี้",
         thaiPronunciation: thaiPronunciation ? thaiPronunciation.trim() : "",
+        notes: notes || "",
         addedAt: new Date().toISOString(),
         isCustom,
         sourceWordId
@@ -449,6 +455,8 @@ export default function Home() {
     setCustomWordPos(rw.pos || "n.");
     setCustomWordPronunciation(rw.thaiPronunciation || "");
     setCustomWordTranslation(rw.translation || "");
+    setCustomWordNotes(rw.notes || "");
+    setShowModalNote(false);
     setTranslationLoading(false);
     setShowTranslateModal(true);
   };
@@ -490,6 +498,8 @@ export default function Home() {
     setCustomWordPos(prefilledPos || "n.");
     setCustomWordPronunciation(prefilledPron || "");
     setCustomWordTranslation(prefilledTrans || "");
+    setCustomWordNotes("");
+    setShowModalNote(false);
     setShowTranslateModal(true);
 
     // If already pre-filled from sentence/dictionary, NO API CALL! (0 tokens, instant!)
@@ -3351,6 +3361,25 @@ export default function Home() {
                           👁️ แตะเพื่อดูคำแปล
                         </p>
                       )}
+
+                      {hasCardNoteContent(rw.notes) && (
+                        <div className="mt-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedReviewNoteIds((prev) =>
+                                prev.includes(rw.id) ? prev.filter((id) => id !== rw.id) : [...prev, rw.id]
+                              )
+                            }
+                            className="text-[10.5px] font-bold px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 transition cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <span>{expandedReviewNoteIds.includes(rw.id) ? "🙈 ซ่อนโน๊ต" : "📝 ดูโน๊ต / ตาราง"}</span>
+                          </button>
+                          {expandedReviewNoteIds.includes(rw.id) && (
+                            <CardNoteViewer rawValue={rw.notes} />
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="border-t border-slate-100 pt-2.5 mt-1 flex justify-between items-center">
@@ -3534,6 +3563,25 @@ export default function Home() {
                         >
                           👁️ คลิกเพื่อดูคำแปล...
                         </p>
+                      )}
+
+                      {hasCardNoteContent(rw.notes) && (
+                        <div className="mt-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedReviewNoteIds((prev) =>
+                                prev.includes(rw.id) ? prev.filter((id) => id !== rw.id) : [...prev, rw.id]
+                              )
+                            }
+                            className="text-[10.5px] font-bold px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 transition cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <span>{expandedReviewNoteIds.includes(rw.id) ? "🙈 ซ่อนโน๊ต" : "📝 ดูโน๊ต / ตาราง"}</span>
+                          </button>
+                          {expandedReviewNoteIds.includes(rw.id) && (
+                            <CardNoteViewer rawValue={rw.notes} />
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -3731,7 +3779,7 @@ export default function Home() {
 
         return (
           <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm flex items-center justify-center z-50 p-4 font-sans animate-fade-in">
-            <div className="bg-white rounded-3xl border border-slate-100 p-6 max-w-md w-full shadow-2xl flex flex-col gap-4 text-left">
+            <div className="bg-white rounded-3xl border border-slate-100 p-5 sm:p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col gap-4 text-left">
               <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                 <div>
                   <h3 className="text-lg font-black text-slate-800 flex items-center gap-2">
@@ -3841,12 +3889,52 @@ export default function Home() {
                     </span>
                   </div>
 
+                  {/* Collapsible Custom Note + Normal / Verb 3 Forms Table Section */}
+                  <div className="flex flex-col gap-1.5">
+                    {(() => {
+                      const hasNote = hasCardNoteContent(customWordNotes);
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => setShowModalNote((prev) => !prev)}
+                          className={`w-full py-2.5 px-3.5 rounded-xl text-xs font-bold transition flex items-center justify-between border shadow-2xs cursor-pointer ${
+                            showModalNote
+                              ? "bg-[#F5F1EE] border-[#A28C89] text-[#8E7774]"
+                              : hasNote
+                              ? "bg-amber-50/80 hover:bg-amber-100/80 border-amber-200 text-amber-800"
+                              : "bg-slate-50 hover:bg-[#FAF7F5] border-slate-200 text-slate-600"
+                          }`}
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <span>{showModalNote ? "🙈 ซ่อนโน๊ต / ตาราง" : hasNote ? "📝 แสดงโน๊ต / ตารางที่จดไว้" : "📝 เพิ่มโน๊ต / ตารางกริยา 3 ช่อง"}</span>
+                            {hasNote && !showModalNote && (
+                              <span className="w-2 h-2 rounded-full bg-amber-500 inline-block" />
+                            )}
+                          </span>
+                          <span className="text-[10px] opacity-75">
+                            {showModalNote ? "▲" : "▼"}
+                          </span>
+                        </button>
+                      );
+                    })()}
+
+                    {showModalNote && (
+                      <CardNoteEditor
+                        wordId={`modal-${editingReviewWordId || customWordInput || "new"}`}
+                        rawValue={customWordNotes}
+                        onSave={(_, serialized) => setCustomWordNotes(serialized)}
+                        debounceMs={0}
+                        hideSaveStatus
+                      />
+                    )}
+                  </div>
+
                   {isEditingWord && (
                     <div className="bg-amber-50 border border-amber-200 text-amber-900 text-xs px-3.5 py-2.5 rounded-xl flex items-center gap-2 font-bold animate-fade-in">
                       <span className="text-base">📌</span>
                       <div className="flex flex-col">
                         <span>คำนี้อยู่ในคลังทบทวนของคุณแล้ว</span>
-                        <span className="text-[11px] font-normal text-amber-700">การกดบันทึกจะอัปเดตคำแปลในคลังและเซิร์ฟเวอร์ทันที</span>
+                        <span className="text-[11px] font-normal text-amber-700">การกดบันทึกจะอัปเดตคำแปล โน๊ต และตารางขึ้นเซิร์ฟเวอร์ทันที</span>
                       </div>
                     </div>
                   )}
@@ -3858,7 +3946,7 @@ export default function Home() {
                         setShowTranslateModal(false);
                         setEditingReviewWordId(null);
                       }}
-                      className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-sm py-3.5 rounded-2xl transition"
+                      className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-sm py-3.5 rounded-2xl transition cursor-pointer"
                     >
                       ยกเลิก
                     </button>
@@ -3872,14 +3960,15 @@ export default function Home() {
                             customWordTranslation.trim(),
                             currentWordObj?.id,
                             true,
-                            customWordPronunciation.trim()
+                            customWordPronunciation.trim(),
+                            customWordNotes
                           );
                           setShowTranslateModal(false);
                           setEditingReviewWordId(null);
                         }
                       }}
                       disabled={!customWordInput.trim() || !customWordTranslation.trim()}
-                      className="flex-2 bg-gradient-to-r from-[#A28C89] to-[#C3B3B1] hover:from-[#B8A3A0] hover:to-[#D4C9C8] disabled:opacity-50 text-white font-extrabold text-sm py-3.5 rounded-2xl transition shadow-md duration-200 flex items-center justify-center gap-2"
+                      className="flex-2 bg-gradient-to-r from-[#A28C89] to-[#C3B3B1] hover:from-[#B8A3A0] hover:to-[#D4C9C8] disabled:opacity-50 text-white font-extrabold text-sm py-3.5 rounded-2xl transition shadow-md duration-200 flex items-center justify-center gap-2 cursor-pointer"
                     >
                       {isEditingWord ? "💾 บันทึกคำแปลที่แก้ไข" : "➕ บันทึกเข้าคลังทบทวน"}
                     </button>
