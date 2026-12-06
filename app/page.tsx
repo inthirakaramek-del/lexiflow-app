@@ -9,6 +9,7 @@ import WordChipBuilder from "./components/WordChipBuilder";
 import ListeningQuizGame from "./components/ListeningQuizGame";
 import StoryPuzzleGame from "./components/StoryPuzzleGame";
 import SavedWordSpellingGame from "./components/SavedWordSpellingGame";
+import MyVocabSpellingGame, { VocabSpellingFilter } from "./components/MyVocabSpellingGame";
 import { diffWordLists, isRealGeneratedCard, WordDiffResult } from "./utils/quizDiff";
 
 // 10 Natural AI Neural Voices (100% Free via Edge Neural TTS)
@@ -1196,7 +1197,8 @@ export default function Home() {
   // ----------------------------------------------------
   // QUIZ STATE & LOGIC
   // ----------------------------------------------------
-  const [quizMode, setQuizMode] = useState<"pos" | "spelling" | "missing" | "story" | "listening">("pos");
+  const [quizMode, setQuizMode] = useState<"pos" | "spelling" | "missing" | "story" | "listening" | "vocabSpelling">("pos");
+  const [vocabSpellingInitialFilter, setVocabSpellingInitialFilter] = useState<VocabSpellingFilter>("all");
   const [quizStarted, setQuizStarted] = useState(false);
   const [quizScore, setQuizScore] = useState(0);
   const [quizTotalQuestions, setQuizTotalQuestions] = useState(0);
@@ -1305,15 +1307,23 @@ export default function Home() {
     }
   };
 
-  const startQuiz = (mode: "pos" | "spelling" | "missing" | "story" | "listening") => {
+  const startQuiz = (
+    mode: "pos" | "spelling" | "missing" | "story" | "listening" | "vocabSpelling",
+    vocabFilter?: VocabSpellingFilter
+  ) => {
     setQuizMode(mode);
+    if (vocabFilter) {
+      setVocabSpellingInitialFilter(vocabFilter);
+    } else if (mode === "vocabSpelling") {
+      setVocabSpellingInitialFilter("all");
+    }
     setQuizScore(0);
     setQuizTotalQuestions(0);
     setQuizStarted(true);
     if (mode === "story") {
       setTimeout(() => startNewStoryPuzzle(), 50);
-    } else if (mode === "listening") {
-      // ListeningQuizGame manages its own article picking from cardCache
+    } else if (mode === "listening" || mode === "vocabSpelling") {
+      // Self-contained game components manage their own session state
     } else {
       setTimeout(() => startNewQuizQuestion(), 50);
     }
@@ -2775,12 +2785,33 @@ export default function Home() {
                         Start Mode
                       </button>
                     </div>
+
+                    {/* NEW 6th MODE: My Vocab Spelling (Listen & Type Saved Words) */}
+                    <div className="bg-white/90 border-2 border-amber-200/90 rounded-3xl p-5 flex flex-col justify-between gap-5 shadow-sm hover:border-amber-400 hover:shadow-amber-100/50 transition">
+                      <div className="flex flex-col gap-2.5">
+                        <div className="w-11 h-11 rounded-2xl bg-amber-50 text-amber-600 border border-amber-100 flex items-center justify-center text-xl">
+                          ✍️
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h3 className="text-base font-bold text-slate-800">My Vocab Spelling</h3>
+                          <span className="text-[9px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">
+                            {reviewWords.length} คำ
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500 leading-relaxed font-medium">
+                          ฟังเสียงคำศัพท์ที่คุณเพิ่มคำแปลไว้แล้วพิมพ์สะกด ผิดตัวไหนขึ้นสีแดงทันที + ทวนซ้ำเฉพาะคำที่ผิดได้!
+                        </p>
+                      </div>
+                      <button onClick={() => startQuiz("vocabSpelling", "all")} className="w-full bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-extrabold text-xs py-2.5 rounded-xl transition shadow-md cursor-pointer">
+                        Start Mode
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
             ) : (
-              (quizMode === "story" || quizMode === "listening" || currentQuizWord) && (
-                <div className={`w-full flex flex-col gap-6 ${quizMode === "story" || quizMode === "listening" ? "max-w-3xl" : "max-w-xl"}`}>
+              (quizMode === "story" || quizMode === "listening" || quizMode === "vocabSpelling" || currentQuizWord) && (
+                <div className={`w-full flex flex-col gap-6 ${quizMode === "story" || quizMode === "listening" || quizMode === "vocabSpelling" ? "max-w-3xl" : "max-w-xl"}`}>
                   <div className="flex justify-between items-center bg-white/90 border border-[#E5E0DC] px-6 py-3.5 rounded-2xl text-xs font-bold shadow-sm">
                     <button onClick={() => setQuizStarted(false)} className="text-slate-500 hover:text-slate-800 transition flex items-center gap-1.5 cursor-pointer">
                       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
@@ -2797,6 +2828,8 @@ export default function Home() {
                         ? "Missing Letters"
                         : quizMode === "listening"
                         ? "Listening Dictation"
+                        : quizMode === "vocabSpelling"
+                        ? "My Vocab Spelling"
                         : "Story Builder Puzzle"}
                     </span>
                     <span className="text-slate-600">
@@ -2804,7 +2837,22 @@ export default function Home() {
                     </span>
                   </div>
 
-                  {quizMode === "listening" ? (
+                  {quizMode === "vocabSpelling" ? (
+                    <MyVocabSpellingGame
+                      reviewWords={reviewWords}
+                      initialFilter={vocabSpellingInitialFilter}
+                      speakWord={speakWord}
+                      ttsSpeakingText={ttsSpeakingText}
+                      onScoreResult={(isCorrect) => {
+                        if (isCorrect) setQuizScore((prev) => prev + 1);
+                        setQuizTotalQuestions((prev) => prev + 1);
+                      }}
+                      onGoToCustomWords={() => {
+                        setQuizStarted(false);
+                        setActiveTab("customWords");
+                      }}
+                    />
+                  ) : quizMode === "listening" ? (
                     <ListeningQuizGame
                       vocab={VOCAB}
                       cardCache={cardCache}
@@ -3354,9 +3402,24 @@ export default function Home() {
         ------------------------------------------------------------------------ */}
         {activeTab === "review" && (
           <section className="flex flex-col gap-6 max-w-5xl mx-auto w-full">
-            <div className="bg-white border border-[#E5E0DC] rounded-3xl p-6 shadow-sm">
-              <h2 className="text-xl font-bold text-slate-800">คลังทบทวนศัพท์หลัก (Review Deck - 3,440 คำ)</h2>
-              <p className="text-xs text-slate-500 font-medium">คำศัพท์หลักจากพจนานุกรมที่คุณใส่เข้ามาเพิ่มเติมเพื่อฝึกฝนและทบทวนเพิ่มเติม</p>
+            <div className="bg-white border border-[#E5E0DC] rounded-3xl p-6 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-xl font-bold text-slate-800">คลังทบทวนศัพท์หลัก (Review Deck - 3,440 คำ)</h2>
+                <p className="text-xs text-slate-500 font-medium">คำศัพท์หลักจากพจนานุกรมที่คุณใส่เข้ามาเพิ่มเติมเพื่อฝึกฝนและทบทวนเพิ่มเติม</p>
+              </div>
+              {reviewWords.filter((rw) => !rw.isCustom).length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("quiz");
+                    startQuiz("vocabSpelling", "base");
+                  }}
+                  className="bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-extrabold text-xs px-4 py-2.5 rounded-xl transition flex items-center gap-1.5 shadow-sm cursor-pointer shrink-0"
+                >
+                  <span>🎧</span>
+                  <span>ฝึกฟัง-เขียนคำศัพท์กลุ่มนี้</span>
+                </button>
+              )}
             </div>
 
             <div className="bg-white/90 border border-[#E5E0DC] rounded-3xl p-5 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
@@ -3542,7 +3605,20 @@ export default function Home() {
                 <h2 className="text-xl font-bold text-slate-800">คำศัพท์เพิ่มเติมที่เพิ่มเอง (Custom Vocabulary)</h2>
                 <p className="text-xs text-slate-500 font-medium">คำศัพท์เสริมอื่นๆ ที่คุณเพิ่มขึ้นมาด้วยตัวเอง หรือกดคำใหม่จากในประโยคตัวอย่างเพื่อแปล</p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                {reviewWords.filter((rw) => rw.isCustom).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab("quiz");
+                      startQuiz("vocabSpelling", "custom");
+                    }}
+                    className="bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-extrabold text-xs px-4 py-2.5 rounded-xl transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  >
+                    <span>🎧</span>
+                    <span>ฝึกฟัง-เขียนคำศัพท์กลุ่มนี้</span>
+                  </button>
+                )}
                 <button
                   onClick={() => {
                     const word = prompt("ใส่คำศัพท์ภาษาอังกฤษที่ต้องการเพิ่ม:");
@@ -3550,7 +3626,7 @@ export default function Home() {
                       openTranslationModal(word.trim());
                     }
                   }}
-                  className="bg-[#A28C89] hover:bg-[#B8A3A0] text-white font-extrabold text-xs px-4 py-2.5 rounded-xl transition flex items-center gap-1.5 shadow-sm font-sans"
+                  className="bg-[#A28C89] hover:bg-[#B8A3A0] text-white font-extrabold text-xs px-4 py-2.5 rounded-xl transition flex items-center gap-1.5 shadow-sm font-sans cursor-pointer"
                 >
                   <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
