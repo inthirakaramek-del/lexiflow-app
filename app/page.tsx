@@ -10,6 +10,8 @@ import ListeningQuizGame from "./components/ListeningQuizGame";
 import StoryPuzzleGame from "./components/StoryPuzzleGame";
 import SavedWordSpellingGame from "./components/SavedWordSpellingGame";
 import MyVocabSpellingGame, { VocabSpellingFilter } from "./components/MyVocabSpellingGame";
+import PatternTrainerGame from "./components/PatternTrainerGame";
+import VocabMatchingGame from "./components/VocabMatchingGame";
 import { diffWordLists, isRealGeneratedCard, WordDiffResult } from "./utils/quizDiff";
 
 // 10 Natural AI Neural Voices (100% Free via Edge Neural TTS)
@@ -634,6 +636,7 @@ export default function Home() {
   const [currentCardIndex, setCurrentCardIndex] = useState(0);
   const [showStoryTranslation, setShowStoryTranslation] = useState(false);
   const [showCardNote, setShowCardNote] = useState(false);
+  const [activeSentenceNoteIdx, setActiveSentenceNoteIdx] = useState<number | null>(null);
   const [cardPracticeMode, setCardPracticeMode] = useState<"study" | "spelling" | "story" | "listening">("study");
   const touchStartPos = useRef<{ x: number; y: number } | null>(null);
   const isTouchDragging = useRef(false);
@@ -685,6 +688,7 @@ export default function Home() {
   // Always close card note & return to study view whenever switching to a different word
   useEffect(() => {
     setShowCardNote(false);
+    setActiveSentenceNoteIdx(null);
     setCardPracticeMode("study");
   }, [currentWordObj?.id]);
 
@@ -1197,7 +1201,7 @@ export default function Home() {
   // ----------------------------------------------------
   // QUIZ STATE & LOGIC
   // ----------------------------------------------------
-  const [quizMode, setQuizMode] = useState<"pos" | "spelling" | "missing" | "story" | "listening" | "vocabSpelling">("pos");
+  const [quizMode, setQuizMode] = useState<"pos" | "spelling" | "missing" | "story" | "listening" | "vocabSpelling" | "pattern" | "matching">("pos");
   const [vocabSpellingInitialFilter, setVocabSpellingInitialFilter] = useState<VocabSpellingFilter>("all");
   const [quizStarted, setQuizStarted] = useState(false);
   const [quizScore, setQuizScore] = useState(0);
@@ -1308,7 +1312,7 @@ export default function Home() {
   };
 
   const startQuiz = (
-    mode: "pos" | "spelling" | "missing" | "story" | "listening" | "vocabSpelling",
+    mode: "pos" | "spelling" | "missing" | "story" | "listening" | "vocabSpelling" | "pattern" | "matching",
     vocabFilter?: VocabSpellingFilter
   ) => {
     setQuizMode(mode);
@@ -1322,7 +1326,7 @@ export default function Home() {
     setQuizStarted(true);
     if (mode === "story") {
       setTimeout(() => startNewStoryPuzzle(), 50);
-    } else if (mode === "listening" || mode === "vocabSpelling") {
+    } else if (mode === "listening" || mode === "vocabSpelling" || mode === "pattern" || mode === "matching") {
       // Self-contained game components manage their own session state
     } else {
       setTimeout(() => startNewQuizQuestion(), 50);
@@ -2485,14 +2489,87 @@ export default function Home() {
                                 ))}
                               </div>
 
-                              {/* 2. โครงสร้าง & Tense (อังกฤษล้วน วางใต้ประโยคเลย) */}
-                              <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-slate-100">
-                                <span className="text-[10px] font-bold text-slate-400">โครงสร้าง & Tense:</span>
-                                {activeCardData.sentences.map((s, idx) => (
-                                  <span key={idx} className="text-[8.5px] sm:text-[9.5px] font-extrabold bg-[#e6f4ff] text-[#0958d9] border border-[#d2e9ff] px-2 py-0.5 rounded-md font-mono shadow-2xs">
-                                    {s.structure}
-                                  </span>
-                                ))}
+                              {/* 2. โครงสร้าง & Tense (กดที่ป้ายแพทเทิร์นเพื่อดูประโยคและจดโน๊ตเฉพาะประโยคนั้นได้ — ลิ้งค์กับเกมแพทเทิร์น!) */}
+                              <div className="flex flex-col gap-2 pt-2 border-t border-slate-100">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[10px] font-bold text-slate-400">โครงสร้าง & Tense (กดดูโน๊ตได้):</span>
+                                  {activeCardData.sentences.map((s, idx) => {
+                                    const sNoteKey = `${currentWordObj.id}::s${idx}`;
+                                    const hasSentenceNote = hasCardNoteContent(progress.notes[sNoteKey]);
+                                    const isOpen = activeSentenceNoteIdx === idx;
+                                    return (
+                                      <button
+                                        key={idx}
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setActiveSentenceNoteIdx(isOpen ? null : idx);
+                                        }}
+                                        className={`text-[8.5px] sm:text-[9.5px] font-extrabold border px-2 py-0.5 rounded-md font-mono shadow-2xs transition inline-flex items-center gap-1 cursor-pointer ${
+                                          isOpen
+                                            ? "bg-[#0958d9] text-white border-[#0958d9]"
+                                            : hasSentenceNote
+                                            ? "bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100"
+                                            : "bg-[#e6f4ff] text-[#0958d9] border-[#d2e9ff] hover:bg-sky-100"
+                                        }`}
+                                        title={`กดเพื่อดูประโยคที่ ${idx + 1} และเปิด/เพิ่มโน๊ตเฉพาะประโยคนี้`}
+                                      >
+                                        <span>{s.structure}</span>
+                                        {hasSentenceNote && !isOpen && (
+                                          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block" />
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                {/* Expandable Per-Sentence Inspector & Linked Note (Hidden unless user clicks a pattern pill!) */}
+                                {activeSentenceNoteIdx !== null && activeCardData.sentences[activeSentenceNoteIdx] && (() => {
+                                  const selSentence = activeCardData.sentences[activeSentenceNoteIdx];
+                                  const sNoteKey = `${currentWordObj.id}::s${activeSentenceNoteIdx}`;
+                                  return (
+                                    <div
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="bg-sky-50/50 border border-sky-200 rounded-2xl p-3 space-y-2"
+                                    >
+                                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                                        <span className="text-[10.5px] font-extrabold text-sky-800 flex items-center gap-1.5">
+                                          <span>🔍 ประโยคที่ {activeSentenceNoteIdx + 1}:</span>
+                                          <span className="font-mono bg-white border border-sky-200 px-2 py-0.5 rounded-md text-[#0958d9]">
+                                            {selSentence.structure}
+                                          </span>
+                                        </span>
+                                        <div className="flex items-center gap-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={() => speakWord(selSentence.sentence)}
+                                            className="text-[10px] font-bold bg-white hover:bg-sky-100 border border-sky-200 text-sky-700 px-2 py-0.5 rounded-lg cursor-pointer"
+                                          >
+                                            🔊 ฟังประโยคนี้
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setActiveSentenceNoteIdx(null)}
+                                            className="text-[10px] font-bold text-slate-400 hover:text-slate-700 px-1.5 py-0.5 cursor-pointer"
+                                          >
+                                            ✕ ปิด
+                                          </button>
+                                        </div>
+                                      </div>
+                                      <p className="text-xs sm:text-sm font-bold text-slate-800 bg-white rounded-xl px-3 py-2 border border-sky-100">
+                                        {selSentence.sentence}
+                                      </p>
+                                      <p className="text-xs font-medium text-slate-600 px-1">
+                                        📜 {selSentence.translation}
+                                      </p>
+                                      <CardNoteEditor
+                                        wordId={sNoteKey}
+                                        rawValue={progress.notes[sNoteKey] || ""}
+                                        onSave={saveNote}
+                                      />
+                                    </div>
+                                  );
+                                })()}
                               </div>
 
                               {/* 3. ปุ่มกดเปิด/ปิดคำแปลบทความ + ปุ่มเปิด/ปิดโน๊ตส่วนตัว (เริ่มต้นปิดทุกครั้ง) */}
@@ -2806,12 +2883,54 @@ export default function Home() {
                         Start Mode
                       </button>
                     </div>
+
+                    {/* NEW 7th MODE: Grammar Pattern Trainer */}
+                    <div className="bg-white/90 border-2 border-sky-200/90 rounded-3xl p-5 flex flex-col justify-between gap-5 shadow-sm hover:border-sky-400 hover:shadow-sky-100/50 transition">
+                      <div className="flex flex-col gap-2.5">
+                        <div className="w-11 h-11 rounded-2xl bg-sky-50 text-sky-600 border border-sky-100 flex items-center justify-center text-xl">
+                          🧠
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h3 className="text-base font-bold text-slate-800">Pattern Trainer</h3>
+                          <span className="text-[9px] font-black uppercase tracking-wider bg-sky-100 text-sky-800 px-2 py-0.5 rounded-full">
+                            3 โหมด
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500 leading-relaxed font-medium">
+                          เลือกแพทเทิร์นประโยคที่จำได้แล้วมาฝึก ฟังพิมพ์ / เติมคำ / แต่งจากไทย + โน๊ตลิ้งค์กับหน้าการ์ด!
+                        </p>
+                      </div>
+                      <button onClick={() => startQuiz("pattern")} className="w-full bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-600 hover:to-blue-700 text-white font-extrabold text-xs py-2.5 rounded-xl transition shadow-md cursor-pointer">
+                        Start Mode
+                      </button>
+                    </div>
+
+                    {/* NEW 8th MODE: Vocab Matching (EN <-> TH from saved words) */}
+                    <div className="bg-white/90 border-2 border-rose-200/90 rounded-3xl p-5 flex flex-col justify-between gap-5 shadow-sm hover:border-rose-400 hover:shadow-rose-100/50 transition">
+                      <div className="flex flex-col gap-2.5">
+                        <div className="w-11 h-11 rounded-2xl bg-rose-50 text-rose-600 border border-rose-100 flex items-center justify-center text-xl">
+                          🔗
+                        </div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h3 className="text-base font-bold text-slate-800">Vocab Matching</h3>
+                          <span className="text-[9px] font-black uppercase tracking-wider bg-rose-100 text-rose-700 px-2 py-0.5 rounded-full">
+                            {reviewWords.length} คำ
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500 leading-relaxed font-medium">
+                          เกมจับคู่คำภาษาอังกฤษ ↔ คำแปลภาษาไทย เฉพาะคำศัพท์ที่คุณบันทึกไว้ พร้อมฟังเสียงและจับเวลา!
+                        </p>
+                      </div>
+                      <button onClick={() => startQuiz("matching")} className="w-full bg-gradient-to-r from-rose-500 to-pink-500 hover:from-rose-600 hover:to-pink-600 text-white font-extrabold text-xs py-2.5 rounded-xl transition shadow-md cursor-pointer">
+                        Start Mode
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
             ) : (
-              (quizMode === "story" || quizMode === "listening" || quizMode === "vocabSpelling" || currentQuizWord) && (
-                <div className={`w-full flex flex-col gap-6 ${quizMode === "story" || quizMode === "listening" || quizMode === "vocabSpelling" ? "max-w-3xl" : "max-w-xl"}`}>
+              (quizMode === "story" || quizMode === "listening" || quizMode === "vocabSpelling" || quizMode === "pattern" || quizMode === "matching" || currentQuizWord) && (
+                <div className={`w-full flex flex-col gap-6 ${quizMode === "story" || quizMode === "listening" || quizMode === "vocabSpelling" || quizMode === "pattern" || quizMode === "matching" ? "max-w-3xl" : "max-w-xl"}`}>
                   <div className="flex justify-between items-center bg-white/90 border border-[#E5E0DC] px-6 py-3.5 rounded-2xl text-xs font-bold shadow-sm">
                     <button onClick={() => setQuizStarted(false)} className="text-slate-500 hover:text-slate-800 transition flex items-center gap-1.5 cursor-pointer">
                       <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
@@ -2830,6 +2949,10 @@ export default function Home() {
                         ? "Listening Dictation"
                         : quizMode === "vocabSpelling"
                         ? "My Vocab Spelling"
+                        : quizMode === "pattern"
+                        ? "Grammar Pattern Trainer"
+                        : quizMode === "matching"
+                        ? "Vocab Matching"
                         : "Story Builder Puzzle"}
                     </span>
                     <span className="text-slate-600">
@@ -2837,7 +2960,42 @@ export default function Home() {
                     </span>
                   </div>
 
-                  {quizMode === "vocabSpelling" ? (
+                  {quizMode === "pattern" ? (
+                    <PatternTrainerGame
+                      vocab={VOCAB}
+                      cardCache={cardCache}
+                      masteredIds={progress.masteredIds}
+                      notes={progress.notes}
+                      onSaveNote={saveNote}
+                      onWordClick={(cleanWord) => {
+                        const info = getWordDataFromSentence(cleanWord);
+                        openTranslationModal(cleanWord, info.pronunciation, info.translation, info.pos);
+                      }}
+                      speakWord={speakWord}
+                      ttsSpeakingText={ttsSpeakingText}
+                      onScoreResult={(isCorrect) => {
+                        if (isCorrect) setQuizScore((prev) => prev + 1);
+                        setQuizTotalQuestions((prev) => prev + 1);
+                      }}
+                      onGoToFlashcards={() => {
+                        setQuizStarted(false);
+                        setActiveTab("flashcards");
+                      }}
+                    />
+                  ) : quizMode === "matching" ? (
+                    <VocabMatchingGame
+                      reviewWords={reviewWords}
+                      speakWord={speakWord}
+                      onScoreResult={(isCorrect) => {
+                        if (isCorrect) setQuizScore((prev) => prev + 1);
+                        setQuizTotalQuestions((prev) => prev + 1);
+                      }}
+                      onGoToCustomWords={() => {
+                        setQuizStarted(false);
+                        setActiveTab("customWords");
+                      }}
+                    />
+                  ) : quizMode === "vocabSpelling" ? (
                     <MyVocabSpellingGame
                       reviewWords={reviewWords}
                       initialFilter={vocabSpellingInitialFilter}
