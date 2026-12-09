@@ -5,6 +5,7 @@ import { VOCAB } from "./vocab";
 import { Word, UserProgress, ReviewWord, GeneralNote } from "./types";
 import { CardData, generateFallbackCard } from "./utils/fallbackGenerator";
 import CardNoteEditor, { CardNoteViewer, hasCardNoteContent, getNotePlainText } from "./components/CardNoteEditor";
+import SentenceThreeFieldNote, { hasSentenceNoteContent } from "./components/SentenceThreeFieldNote";
 import WordChipBuilder from "./components/WordChipBuilder";
 import ListeningQuizGame from "./components/ListeningQuizGame";
 import StoryPuzzleGame from "./components/StoryPuzzleGame";
@@ -2478,24 +2479,56 @@ export default function Home() {
                                 </div>
                               </div>
 
-                              {/* 1. Continuous English Story Passage (ไม่แบ่ง 1 2 3 4 5) */}
+                              {/* 1. Continuous English Story Passage (ฝังปุ่มโน๊ต 3 ช่องไว้ท้ายแต่ละประโยค — กดถึงจะโชว์ ไม่กดไม่โชว์) */}
                               <div className="text-[13.5px] xs:text-sm sm:text-[15px] font-medium text-slate-800 leading-relaxed space-y-1">
-                                {activeCardData.sentences.map((s, idx) => (
-                                  <span key={idx} className="group inline">
-                                    <span className="inline hover:bg-sky-100/70 rounded px-0.5 transition cursor-pointer">
-                                      {renderInteractiveSentence(s.sentence, s)}
-                                    </span>{" "}
-                                  </span>
-                                ))}
+                                {activeCardData.sentences.map((s, idx) => {
+                                  const sNoteKey = `${currentWordObj.id}::s${idx}`;
+                                  const hasSNote = hasSentenceNoteContent(progress.notes[sNoteKey]);
+                                  const isSelectedSentence = activeSentenceNoteIdx === idx;
+                                  return (
+                                    <span key={idx} className="group inline">
+                                      <span
+                                        className={`inline rounded px-0.5 transition cursor-pointer ${
+                                          isSelectedSentence
+                                            ? "bg-amber-100/80 ring-1 ring-amber-300"
+                                            : "hover:bg-sky-100/70"
+                                        }`}
+                                      >
+                                        {renderInteractiveSentence(s.sentence, s)}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setActiveSentenceNoteIdx(isSelectedSentence ? null : idx);
+                                        }}
+                                        className={`inline-flex items-center justify-center align-middle ml-0.5 mr-1.5 px-1 py-0.5 rounded-md text-[10px] leading-none transition cursor-pointer ${
+                                          isSelectedSentence
+                                            ? "bg-[#A28C89] text-white shadow-2xs"
+                                            : hasSNote
+                                            ? "bg-amber-100 text-amber-700 border border-amber-300 hover:bg-amber-200"
+                                            : "text-slate-300 hover:text-[#A28C89] hover:bg-slate-100 opacity-55 hover:opacity-100"
+                                        }`}
+                                        title={
+                                          hasSNote
+                                            ? `ประโยคที่ ${idx + 1} มีโน๊ต 3 ช่องฝังอยู่ (กดเพื่อเปิดดู/แก้ไข)`
+                                            : `กดเพื่อเพิ่มโน๊ต 3 ช่องในประโยคที่ ${idx + 1}`
+                                        }
+                                      >
+                                        📝
+                                      </button>
+                                    </span>
+                                  );
+                                })}
                               </div>
 
-                              {/* 2. โครงสร้าง & Tense (กดที่ป้ายแพทเทิร์นเพื่อดูประโยคและจดโน๊ตเฉพาะประโยคนั้นได้ — ลิ้งค์กับเกมแพทเทิร์น!) */}
+                              {/* 2. โครงสร้าง & Tense (กดที่ป้ายแพทเทิร์นหรือปุ่ม 📝 ท้ายประโยคเพื่อเปิดโน๊ต 3 ช่องได้) */}
                               <div className="flex flex-col gap-2 pt-2 border-t border-slate-100">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span className="text-[10px] font-bold text-slate-400">โครงสร้าง & Tense (กดดูโน๊ตได้):</span>
                                   {activeCardData.sentences.map((s, idx) => {
                                     const sNoteKey = `${currentWordObj.id}::s${idx}`;
-                                    const hasSentenceNote = hasCardNoteContent(progress.notes[sNoteKey]);
+                                    const hasSentenceNote = hasSentenceNoteContent(progress.notes[sNoteKey]);
                                     const isOpen = activeSentenceNoteIdx === idx;
                                     return (
                                       <button
@@ -2512,7 +2545,7 @@ export default function Home() {
                                             ? "bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100"
                                             : "bg-[#e6f4ff] text-[#0958d9] border-[#d2e9ff] hover:bg-sky-100"
                                         }`}
-                                        title={`กดเพื่อดูประโยคที่ ${idx + 1} และเปิด/เพิ่มโน๊ตเฉพาะประโยคนี้`}
+                                        title={`กดเพื่อดูประโยคที่ ${idx + 1} และเปิด/เพิ่มโน๊ต 3 ช่อง`}
                                       >
                                         <span>{s.structure}</span>
                                         {hasSentenceNote && !isOpen && (
@@ -2523,7 +2556,7 @@ export default function Home() {
                                   })}
                                 </div>
 
-                                {/* Expandable Per-Sentence Inspector & Linked Note (Hidden unless user clicks a pattern pill!) */}
+                                {/* Expandable Embedded 3-Field Sentence Note (Hidden unless user clicks 📝 or a pattern pill!) */}
                                 {activeSentenceNoteIdx !== null && activeCardData.sentences[activeSentenceNoteIdx] && (() => {
                                   const selSentence = activeCardData.sentences[activeSentenceNoteIdx];
                                   const sNoteKey = `${currentWordObj.id}::s${activeSentenceNoteIdx}`;
@@ -2562,10 +2595,11 @@ export default function Home() {
                                       <p className="text-xs font-medium text-slate-600 px-1">
                                         📜 {selSentence.translation}
                                       </p>
-                                      <CardNoteEditor
-                                        wordId={sNoteKey}
+                                      <SentenceThreeFieldNote
+                                        noteKey={sNoteKey}
                                         rawValue={progress.notes[sNoteKey] || ""}
                                         onSave={saveNote}
+                                        speakWord={speakWord}
                                       />
                                     </div>
                                   );

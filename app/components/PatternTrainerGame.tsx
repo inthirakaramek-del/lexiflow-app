@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Word } from "../types";
 import { CardData } from "../utils/fallbackGenerator";
 import { diffWordLists, isRealGeneratedCard, normalizeWordToken, WordDiffResult } from "../utils/quizDiff";
-import CardNoteEditor, { hasCardNoteContent } from "./CardNoteEditor";
+import SentenceThreeFieldNote, { hasSentenceNoteContent } from "./SentenceThreeFieldNote";
 
 type PatternPlayMode = "listening" | "fillBlank" | "translate";
 
@@ -316,7 +316,7 @@ export default function PatternTrainerGame({
   );
 
   const currentNoteKey = currentItem ? currentItem.id : "";
-  const currentHasNote = currentNoteKey ? hasCardNoteContent(notes[currentNoteKey]) : false;
+  const currentHasNote = currentNoteKey ? hasSentenceNoteContent(notes[currentNoteKey]) : false;
 
   if (allMasteredSentences.length === 0) {
     return (
@@ -531,10 +531,11 @@ export default function PatternTrainerGame({
                 <p className="text-[10.5px] font-bold text-[#A28C89] px-1">
                   🔗 โน๊ตนี้ลิ้งค์กับประโยคของคำว่า &quot;{currentItem.wordLabel}&quot; ในหน้าการ์ดบทความโดยตรง
                 </p>
-                <CardNoteEditor
-                  wordId={currentNoteKey}
+                <SentenceThreeFieldNote
+                  noteKey={currentNoteKey}
                   rawValue={notes[currentNoteKey] || ""}
                   onSave={onSaveNote}
+                  speakWord={speakWord}
                 />
               </div>
             )}
